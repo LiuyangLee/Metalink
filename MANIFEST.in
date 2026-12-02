@@ -1,5 +1,6 @@
 include README_DETAIL.md
 include LICENSE*
+graft LICENSES
 graft metalink/scripts
 graft metalink/rules
 graft metalink/rules_p

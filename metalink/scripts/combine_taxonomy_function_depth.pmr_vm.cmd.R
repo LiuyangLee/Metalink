@@ -53,6 +53,10 @@ option_list <- list(
               help="host ORFs on masked viral regions to exclude (pmr_vm mask step)"),
   make_option("--in_contig_depth", type="character", default=NULL,
               help="coverm contig depth (dense) on the merged m+v reference, per sample"),
+  make_option("--in_mMAG_orf_depth", type="character", default=NULL,
+              help="Per-ORF mean depth for mMAGs"),
+  make_option("--in_viral_orf_depth", type="character", default=NULL,
+              help="Per-ORF mean depth for vMAGs"),
   make_option("--in_vMAGs_tax_detail", type="character", default=NULL,
               help="vMAG taxonomy detail, e.g., vMAG_summary_info.filter.tsv"),
   make_option("--in_vMAGs_ffn_length", type="character", default=NULL,
@@ -125,6 +129,8 @@ in_MAGs_depth <- opt$in_MAGs_depth
 in_MAGs_ffn_length <- opt$in_MAGs_ffn_length
 in_excluded_ORFs <- opt$in_excluded_ORFs
 in_contig_depth <- opt$in_contig_depth
+in_mMAG_orf_depth <- opt$in_mMAG_orf_depth
+in_viral_orf_depth <- opt$in_viral_orf_depth
 in_vMAGs_tax_detail <- opt$in_vMAGs_tax_detail
 in_vMAGs_ffn_length <- opt$in_vMAGs_ffn_length
 minORFLen <- opt$minORFLen
@@ -620,7 +626,7 @@ depth[, sample_Contig := paste0(sample_name, "---", contig)]
 # depth row of the shared key
 depth[, depth_genome := sub("__.*$", "", genome_Contig)]
 depth[, depth_genome := sub("---.*$", "", depth_genome)]
-depth[, depth_source := fifelse(grepl("_vRhyme_", depth_genome), "vMAG", "mMAG")]
+depth[, contig_depth_genome_source := fifelse(grepl("_vRhyme_", depth_genome), "vMAG", "mMAG")]
 
 depth[, c("contig", "genome_Contig") := NULL]
 
@@ -638,12 +644,24 @@ vm_ffn_length = rbindlist(list(mags_ffn_length[, .(qaccver, ORFLen, sample_Conti
                                v_ffn_length[, .(qaccver, ORFLen, sample_Contig, sample, contig, genome, Source)]),
                           use.names = TRUE)
 ############################################
-# left join of vm_ffn_length (x) onto depth (y) by sample_Contig,
-# replacing merge(., depth, all.x = T, by = "sample_Contig")
 vm_ffn_length_depth = depth[
   vm_ffn_length[, .(sample_Contig, genome, qaccver, ORFLen, sample, Source)],
   on = .(sample_Contig, depth_genome = genome)
-][Source == depth_source][, .(sample_Contig, qaccver, ORFLen, sample, Avg_fold, genome = depth_genome, Source)]
+][Source == contig_depth_genome_source][, .(sample_Contig, qaccver, ORFLen, sample, Avg_fold, genome = depth_genome, Source)]
+
+vm_ffn_length_depth[, Avg_fold := as.numeric(Avg_fold)]
+if (!is.null(in_mMAG_orf_depth) && file.exists(in_mMAG_orf_depth) && file.size(in_mMAG_orf_depth) > 0) {
+  cat(paste0('[',format(Sys.time(), "%Y-%m-%d %H:%M:%S"),']'),'Extract per-ORF depth for mMAGs from:',in_mMAG_orf_depth,'\n')
+  mMAG_orf_depth = fread(in_mMAG_orf_depth, sep = '\t', header = T, select = c("qaccver", "Avg_fold"), data.table = T)
+  mMAG_orf_depth[, Source := "mMAG"]
+  vm_ffn_length_depth[mMAG_orf_depth, on = .(qaccver, Source), Avg_fold := i.Avg_fold]
+}
+if (!is.null(in_viral_orf_depth) && file.exists(in_viral_orf_depth) && file.size(in_viral_orf_depth) > 0) {
+  cat(paste0('[',format(Sys.time(), "%Y-%m-%d %H:%M:%S"),']'),'Extract per-ORF depth for vMAGs from:',in_viral_orf_depth,'\n')
+  viral_orf_depth = fread(in_viral_orf_depth, sep = '\t', header = T, select = c("qaccver", "Avg_fold"), data.table = T)
+  viral_orf_depth[, Source := "vMAG"]
+  vm_ffn_length_depth[viral_orf_depth, on = .(qaccver, Source), Avg_fold := i.Avg_fold]
+}
 
 ##########################################################
 ###########  merge ORF function of v and m   ############

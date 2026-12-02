@@ -1,4 +1,4 @@
-cd /data1/liliuyang/snakemake/metalink_history/Metalink-0.3.8
+cd /data1/liliuyang/snakemake/metalink_history/Metalink-0.3.15
 
 # metalink main env
 mamba env create -f metalink/envs/metalink-main.yaml

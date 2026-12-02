@@ -1,76 +1,100 @@
-#!/usr/bin/env python
-# -*- coding: utf-8 -*-
-"""
-gather_bins_checkm.py <sample> <Chdb_file> <bins_dir> <genome_dir> <genome_renamed_dir> <csv_out> [min_completeness] [max_contamination] [min_quality_score]
-"""
+#!/usr/bin/env python3
 
+import argparse
+import csv
 import os
-import sys
-import shutil
 import re
+import shutil
 
-if len(sys.argv) < 7:
-    print("Usage: gather_bins_checkm.py <sample> <Chdb_file> <bins_dir> <genome_dir> <genome_renamed_dir> <csv_out> [min_completeness] [max_contamination] [min_quality_score]")
-    sys.exit(1)
 
-sample             = sys.argv[1]
-Chdb_file          = sys.argv[2]
-bins_dir           = sys.argv[3]
-genome_dir         = sys.argv[4]   # bin_genome_fna_raw: 只改文件名，不改内容
-genome_renamed_dir = sys.argv[5]   # bin_genome_fna_renamed: 改文件名+改header
-csv_out            = sys.argv[6]
-min_completeness   = float(sys.argv[7]) if len(sys.argv) > 7 else 50
-max_contamination  = float(sys.argv[8]) if len(sys.argv) > 8 else 10
-min_quality_score  = float(sys.argv[9]) if len(sys.argv) > 9 else 50
+def parse_args():
+    parser = argparse.ArgumentParser(
+        description='Gather high-quality bins from a CheckM Chdb.tsv file.'
+    )
+    parser.add_argument('sample')
+    parser.add_argument('chdb_file')
+    parser.add_argument('bins_dir')
+    parser.add_argument('genome_dir')
+    parser.add_argument('genome_renamed_dir')
+    parser.add_argument('csv_out')
+    parser.add_argument('min_completeness', type=float)
+    parser.add_argument('max_contamination', type=float)
+    parser.add_argument('min_quality_score', type=float)
+    parser.add_argument('--no-add-name', action='store_true')
+    return parser.parse_args()
 
-if not os.path.isdir(bins_dir):
-    print('Bins directory not found:', bins_dir)
-    sys.exit(1)
 
-bin_passed = []
-with open(Chdb_file) as f:
-    next(f)
-    for line in f:
-        p = line.strip('\n').split('\t')
-        com, con = float(p[5]), float(p[6])
-        score = com - 5 * con
-        if com >= min_completeness and con <= max_contamination and score >= min_quality_score:
-            bin_passed.append(p[0])   # e.g. "bin.1"
+def main():
+    args = parse_args()
+    if not os.path.isdir(args.bins_dir):
+        raise SystemExit('Bins directory not found: {}'.format(args.bins_dir))
 
-print('Found {} bins passed Com>={}, Con<={}, QS>={}'.format(len(bin_passed), min_completeness, max_contamination, min_quality_score))
+    with open(args.chdb_file, newline='') as handle:
+        reader = csv.DictReader(handle, delimiter='\t')
+        required = {
+            'Bin Id', 'Completeness', 'Contamination', 'Strain heterogeneity',
+            'Genome size (bp)', 'N50 (scaffolds)'
+        }
+        missing = required.difference(reader.fieldnames or [])
+        if missing:
+            raise SystemExit('Missing CheckM columns: {}'.format(','.join(sorted(missing))))
+        rows = list(reader)
 
-# --- genome_renamed_dir: rename file + rename contig headers ---
-os.makedirs(genome_renamed_dir, exist_ok=True)
-for bin_id in bin_passed:
-    src      = os.path.join(bins_dir, f'{bin_id}.fa')          # source: bin.1.fa
-    dst_name = f'{sample}_{bin_id}.fna'                          # target: SRR10325488_top2000k_bin.1.fa
-    dst      = os.path.join(genome_renamed_dir, dst_name)
-    prefix   = f'{sample}_{bin_id}'
-    with open(src) as fin, open(dst, 'w') as fout:
-        for line in fin:
-            if line.startswith('>'):
-                fout.write(re.sub(r'^>', f'>{prefix}---', line, count=1))
-            else:
-                fout.write(line)
+    selected = []
+    for row in rows:
+        completeness = float(row['Completeness'])
+        contamination = float(row['Contamination'])
+        score = completeness - 5 * contamination
+        if (completeness >= args.min_completeness and
+                contamination <= args.max_contamination and
+                score >= args.min_quality_score):
+            selected.append(row['Bin Id'])
 
-# --- genome_dir: rename file only, keep contig headers untouched ---
-os.makedirs(genome_dir, exist_ok=True)
-for bin_id in bin_passed:
-    src      = os.path.join(bins_dir, f'{bin_id}.fa')          # source: bin.1.fa
-    dst_name = f'{sample}_{bin_id}.fa'                          # target: SRR10325488_top2000k_bin.1.fa
-    dst      = os.path.join(genome_dir, dst_name)
-    shutil.copy2(src, dst)                                      # pure copy, headers unchanged
+    print('Found {} bins passed Com>={}, Con<={}, QS>={}'.format(
+        len(selected), args.min_completeness, args.max_contamination, args.min_quality_score
+    ))
+    os.makedirs(args.genome_dir, exist_ok=True)
+    os.makedirs(args.genome_renamed_dir, exist_ok=True)
+    os.makedirs(os.path.dirname(args.csv_out), exist_ok=True)
 
-# --- CSV summary ---
-with open(Chdb_file) as f, open(csv_out, 'w') as fo:
-    fo.write('genome,completeness,contamination,strain_heterogeneity,length,N50,QS\n')
-    next(f)
-    for line in f:
-        p = line.strip('\n').split('\t')
-        com, con = float(p[5]), float(p[6])
-        score = com - 5 * con
-        if com >= min_completeness and con <= max_contamination and score >= min_quality_score:
-            fo.write(f'{sample}_{p[0]}.fa,{com:.2f},{con:.2f},'
-                     f'{float(p[7]):.2f},{int(p[8])},{int(p[13])},{score:.2f}\n')
+    prefix = '' if args.no_add_name else args.sample + '_'
+    for name in selected:
+        src = os.path.join(args.bins_dir, name + '.fa')
+        if not os.path.isfile(src):
+            raise SystemExit('Bin FASTA not found: {}'.format(src))
+        shutil.copy2(src, os.path.join(args.genome_dir, prefix + name + '.fa'))
+        with open(src) as fin, open(
+                os.path.join(args.genome_renamed_dir, prefix + name + '.fna'), 'w') as fout:
+            for line in fin:
+                if line.startswith('>'):
+                    fout.write(re.sub(r'^>', '>' + prefix + name + '---', line, count=1))
+                else:
+                    fout.write(line)
 
-print('CSV summary written to', csv_out)
+    with open(args.csv_out, 'w', newline='') as handle:
+        writer = csv.writer(handle, lineterminator='\n')
+        writer.writerow([
+            'genome', 'completeness', 'contamination', 'strain_heterogeneity',
+            'length', 'N50', 'QS'
+        ])
+        for row in rows:
+            name = row['Bin Id']
+            if name not in selected:
+                continue
+            completeness = float(row['Completeness'])
+            contamination = float(row['Contamination'])
+            writer.writerow([
+                prefix + name + '.fa',
+                '{:.2f}'.format(completeness),
+                '{:.2f}'.format(contamination),
+                '{:.2f}'.format(float(row['Strain heterogeneity'])),
+                int(float(row['Genome size (bp)'])),
+                int(float(row['N50 (scaffolds)'])),
+                '{:.2f}'.format(completeness - 5 * contamination),
+            ])
+
+    print('CSV summary written to', args.csv_out)
+
+
+if __name__ == '__main__':
+    main()

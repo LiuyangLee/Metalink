@@ -1,6 +1,6 @@
 # Metalink — Detailed Documentation
 
-[![License](https://img.shields.io/badge/license-GPL%20v3-blue.svg)](LICENSE)
+[![License](https://img.shields.io/badge/license-Mixed-blue.svg)](LICENSE)
 
 > **Metalink**: Joint taxonomic and functional profiling of metagenomes and metatranscriptomes across resolution scales.
 
@@ -120,7 +120,7 @@ Metalink implements an integrated strategy that functionally and taxonomically p
 - [Optimizations & Patches to Third-Party Tools](#optimizations--patches-to-third-party-tools)
   - [MetaWRAP Binning Module](#metawrap-binning-module)
     - [1. FASTQ.GZ File Recognition](#1-fastqgz-file-recognition)
-    - [2. CheckM / dRep Result Consistency & Avoidance of Redundant CheckM Runs](#2-checkm--drep-result-consistency--avoidance-of-redundant-checkm-runs)
+    - [2. MAG Quality / dRep Result Consistency & Avoidance of Redundant Quality Runs](#2-mag-quality--drep-result-consistency--avoidance-of-redundant-quality-runs)
 - [FAQ & Troubleshooting](#faq--troubleshooting)
   - [Q: How do I choose the kraken2 confidence thresholds for taxonomic and functional classification?](#q-how-do-i-choose-the-kraken2-confidence-thresholds-for-taxonomic-and-functional-classification)
   - [Q: How should I interpret abundance and relative abundance — are they cell counts or molecule counts?](#q-how-should-i-interpret-abundance-and-relative-abundance--are-they-cell-counts-or-molecule-counts)
@@ -163,8 +163,8 @@ The fastest way to get the Metalink CLI:
 
 ```bash
 # 1. Create a Python environment
-conda create -n metalink-0.3.12
-conda activate metalink-0.3.12
+conda create -n metalink-0.3.15
+conda activate metalink-0.3.15
 mamba install -c conda-forge -c bioconda python=3.11 snakemake=7.32.4 click ruamel.yaml graphviz
 
 # 2. Install Metalink from PyPI
@@ -195,8 +195,8 @@ git clone https://github.com/LiuyangLee/Metalink.git
 cd Metalink
 
 # 2. Create a Python environment for the Metalink CLI
-conda create -n metalink-0.3.12
-conda activate metalink-0.3.12
+conda create -n metalink-0.3.15
+conda activate metalink-0.3.15
 mamba install -c conda-forge -c bioconda python=3.11 snakemake=7.32.4 click ruamel.yaml graphviz
 
 # 3. Install Metalink in editable mode
@@ -208,8 +208,8 @@ pip install -e .
 #### Option 3: Bioconda Installation
 
 ```bash
-conda create -n metalink-0.3.12
-conda activate metalink-0.3.12
+conda create -n metalink-0.3.15
+conda activate metalink-0.3.15
 mamba install -c bioconda metalink
 ```
 
@@ -220,7 +220,7 @@ mamba install -c bioconda metalink
 #### Verify installation
 
 ```bash
-conda activate metalink-0.3.12
+conda activate metalink-0.3.15
 metalink --help
 metalink b --help
 ```
@@ -244,10 +244,10 @@ metalink get-envs -o ./metalink_envs
 | Environment | Purpose | Required for modes |
 |-------------|---------|-------------------|
 | `metalink-main-0.3` | QC (`fastp`/`fastplong`), assembly (MEGAHIT/SPAdes/Flye), mapping (bwa/bwa-mem2/minibwa/strobealign), coverage (CoverM), read-level taxonomy/function (kraken2/bracken/FragGeneScanRs/prodigal), R + `mclink` reporting | **All modes** (read-only `r` needs only this, unless `reads_function_classify_method` is set to `emapper`) |
-| `metalink-binning-0.3` | metaWRAP binning (metabat2/MaxBin2/CONCOCT), CheckM | All binning-related modes: `b`, `m`, `mc`, `mcr`, `vm`, `vmc`, `vmcr`, `pmr --mags m`/`vm` |
+| `metalink-binning-0.3` | metaWRAP binning (metabat2/MaxBin2/CONCOCT), optional CheckM2 or CheckM_CheckM2 | All binning-related modes: `b`, `m`, `mc`, `mcr`, `vm`, `vmc`, `vmcr`, `pmr --mags m`/`vm`; CheckM is only invoked with `quality_method = checkm_checkm2` |
 | `metalink-gtdbtk-2.4.1` | GTDB-Tk taxonomy classification | `m`, `mc`, `mcr`, `vm`, `vmc`, `vmcr`, `pmr --mags m`/`vm` when `MAGs_taxonomy_classify_method = gtdbtk` (default; not needed with `BAT`); also `v`/`vm` when custom-host iPHoP (`07_iPHoP.custom_MAGs_dir`) is configured |
-| `metalink-checkm2-1.1.0` | CheckM2 MAG quality assessment | `m`, `mc`, `mcr`, `vm`, `vmc`, `vmcr`, `pmr --mags m`/`vm` |
-| `metalink-annotation-0.3` | eggNOG-mapper, dRep, CheckV, CAT/BAT | `m`, `mc`, `mcr`, `pmr`, `vm`, `vmc`, `vmcr` (MAG dRep always runs; MAG function defaults to `emapper`); `v`, `vc`, `vcr`, and `pmr --mags v`/`vm` (CheckV and viral CAT_pack/BAT always run); `c`, `cr` only with `CAT_pack` taxonomy or `emapper` function; `r` only with `emapper` function |
+| `metalink-checkm2-1.1.0` | CheckM2 MAG quality assessment | `b`, `m`, `mc`, `mcr`, `vm`, `vmc`, `vmcr`, `pmr --mags m`/`vm` |
+| `metalink-annotation-0.3.1` | eggNOG-mapper, dRep, CheckV, CAT/BAT | `m`, `mc`, `mcr`, `pmr`, `vm`, `vmc`, `vmcr` (MAG dRep always runs; MAG function defaults to `emapper`); `v`, `vc`, `vcr`, and `pmr --mags v`/`vm` (CheckV and viral CAT_pack/BAT always run); `c`, `cr` only with `CAT_pack` taxonomy or `emapper` function; `r` only with `emapper` function |
 | `metalink-genomad-1.12.0` | geNomad viral identification | `v`, `vc`, `vcr`, `vm`, `vmc`, `vmcr`, and `pmr --mags v`/`vm` with `identify_method = genomad` or `genomad_vs_vb` (default); also used by custom-host iPHoP in `v`/`vm` |
 | `metalink-vclust-1.3.1` | vClust viral clustering | `v`, `vc`, `vcr`, `vm`, `vmc`, `vmcr`, and `pmr --mags v`/`vm` |
 | `metalink-vibrant-1.2.1` | VIBRANT viral identification/annotation | `v`, `vc`, `vcr`, `vm`, `vmc`, `vmcr`, and `pmr --mags v`/`vm` (used under every `identify_method`) |
@@ -376,7 +376,7 @@ DBDIR/
 ├── checkm2_db/                   # CheckM2 database
 │   └── v1.1.0/
 │       └── uniref100.KO.1.dmnd
-├── checkm_db/                    # CheckM database (used by MetaWRAP binning)
+├── checkm_db/                    # CheckM database (only used with quality_method = checkm_checkm2)
 │   └── checkm_data_2015_01_16/
 ├── checkv_db/                    # CheckV database
 │   └── checkv-db-v1.5/
@@ -514,7 +514,7 @@ aria2c -c \
 #    First do a dry run (-n; -p prints the shell commands): the job list must
 #    contain ONLY setup_kraken2_function. If download_kraken2_function appears,
 #    the archive is not at the expected path — fix that before the real run.
-conda activate metalink-0.3.12
+conda activate metalink-0.3.15
 metalink download-database -d db_dir --databases kraken2_function --kraken2-function-db-size kraken2_16GB -pn # dry run
 metalink download-database -d db_dir --databases kraken2_function --kraken2-function-db-size kraken2_16GB
 ```
@@ -543,7 +543,7 @@ When syncing from another machine, prefer copying the **archives** (`.tar.gz`) r
 
 - **All modes** need the Metalink kraken2 taxonomy DB, kraken2 function DB, and the corresponding lineage files.
 - **Modes involving contig taxonomy** (`c`, `cr`) use kraken2 by default for both contig taxonomy and function and need no extra database; the CAT databases are only required when `contigs_taxonomy_classify_method = CAT_pack`, and the eggNOG-mapper database only when `*_function_classify_method = emapper`.
-- **Modes involving MAG taxonomy** (`m`, `mc`, `mcr`, `pmr --mags m`/`vm`) additionally need the CheckM2 database, plus the GTDB-Tk database under the default `MAGs_taxonomy_classify_method = gtdbtk` (not needed with `BAT`, which uses the CAT databases instead). The eggNOG-mapper database is required under the default `MAGs_function_classify_method = emapper` (not needed with `kraken2`).
+- **Binning and MAG modes** (`b`, `m`, `mc`, `mcr`, `vm`, `vmc`, `vmcr`, `pmr --mags m`/`vm`) need the CheckM2 database. The CheckM database is only required with `--bin-quality-method checkm_checkm2`. MAG taxonomy additionally needs the GTDB-Tk database under the default `MAGs_taxonomy_classify_method = gtdbtk` (not needed with `BAT`, which uses the CAT databases instead). The eggNOG-mapper database is required under the default `MAGs_function_classify_method = emapper` (not needed with `kraken2`).
 - **Virus modes** (`v`, `vc`, `vcr`, `vm`, `vmc`, `vmcr`, and `pmr --mags v`/`vm`) additionally need geNomad, VirSorter2, VIBRANT, CheckV, and iPHoP databases.
 
 If you do not plan to run a tool, you can skip its database, but you must also avoid the modes that trigger that tool.
@@ -637,7 +637,9 @@ Steps:
 6. BAM summary (SAMtools)
 7. Binning (MetaWRAP: CONCOCT, MaxBin2, MetaBAT2)
 8. Bin refinement (MetaWRAP)
-9. CheckM quality assessment
+9. MAG quality assessment in the base chain, selected with `--bin-quality-method checkm2|checkm_checkm2`, corresponding to `Params_b_sample.06_bin_checkm.quality_method` in the config:
+   - `checkm2` (default): use only CheckM2 for MetaWRAP refinement, external MAG assessment, dRep genome information, and downstream quality gates.
+   - `checkm_checkm2`: preserve the previous workflow, in which CheckM controls MetaWRAP refinement, completeness/contamination thresholds, and dRep genome information, while additionally producing CheckM2 results for manual verification.
 10. Contig depth estimation (jgi_summarize_bam_contig_depths)
 11. Prodigal gene prediction on contigs and bins
 
@@ -673,7 +675,7 @@ Steps:
 #### `m` — mMAG Analysis
 
 Additional steps:
-- CheckM2 quality assessment
+- Reuse the base-chain CheckM2 report (or CheckM + CheckM2 reports with `--bin-quality-method checkm_checkm2`)
 - Taxonomy (GTDB-Tk or CAT_pack BAT mode)
 - Sample-level dereplication (dRep at 99% and 95% ANI)
 - Coverage estimation (CoverM: `trimmed_mean` or `mean`)
@@ -702,9 +704,9 @@ Additional steps:
 
 `vm` runs the **complete** `v` and `m` workflows and adds a dedicated vMAG–mMAG integration layer — it is not a simple stacking of the two modes:
 
-- All `m` steps: CheckM2 quality assessment, GTDB-Tk/BAT taxonomy, within-sample dRep (99% and 95% ANI), CoverM coverage, mMAG function annotation.
+- All `m` steps: base CheckM2 quality assessment (with optional CheckM), GTDB-Tk/BAT taxonomy, within-sample dRep (99% and 95% ANI), CoverM coverage, mMAG function annotation.
 - All `v` steps: viral identification, vRhyme binning, CheckV, vClust, iPHoP, vMAG taxonomy and coverage.
-- **Joint vMAG–mMAG profiling**: mMAGs passing the CheckM completeness/contamination filter and vMAGs passing the CheckV quality filter are merged into unified taxonomic–functional profiles (`05_merge_tax_fun_depth/`), including a vMAG/mMAG–contig taxonomy consistency check (`MAG_contig_consistency/`).
+- **Joint vMAG–mMAG profiling**: mMAGs passing the selected quality-method completeness/contamination filter and vMAGs passing the CheckV quality filter are merged into unified taxonomic–functional profiles (`05_merge_tax_fun_depth/`), including a vMAG/mMAG–contig taxonomy consistency check (`MAG_contig_consistency/`).
 - **Workflow-derived host prediction**: unlike `v`, `vm` can supply iPHoP with the dereplicated mMAGs produced by the workflow itself (`--virus-iphop-custom-mags-dir-project auto_drep95`, the default in `vm`; see [`v` vs `vm`: iPHoP Host Prediction Strategies](#v-vs-vm-iphop-host-prediction-strategies)).
 - **Robust to missing MAGs**: samples without vMAGs fall back to m-mode merging (recorded in `{sample}.mode.tsv`); samples without mMAGs cannot be merged and exit with an error.
 
@@ -871,6 +873,8 @@ Variant-specific notes:
 | `--mmags-max-contamination1/2` | Maximum CheckM1/CheckM2 contamination (%) for mMAG gating | 100 |
 | `--vmags-checkv-quality` | Minimum CheckV tier for vMAG gating, one of `Complete` / `High-quality` / `Medium-quality` / `Low-quality` / `Not-determined` | `Not-determined` (keep all vMAGs) |
 | `--merge-vmags-checkv-quality` | CheckV tier filter applied when merging taxonomy × function × depth in the `vc`/`vcr`/`vm`/`vmc`/`vmcr` modes | `High-quality` |
+
+In `checkm2` mode only the `CheckM2` thresholds are applied; in `checkm_checkm2` mode a MAG must pass both the CheckM and CheckM2 thresholds.
 
 ```bash
 # pmr mode: project-level pooled mMAGs + read mapping analysis (default, --mags m)
@@ -1056,6 +1060,8 @@ metalink r -i mt_samples_rrnaremoved.tsv -d db_dir -w out_dir --read-type single
 >
 > When analyzing metatranscriptomes with a virus mode, the `vs_vb`/`genomad_vs_vb` virus identification method runs VirSorter2 with the `--include-groups dsDNAphage,NCLDV,RNA,ssDNA,lavidaviridae` parameter.
 
+Use `--gene-depth-source orf` (or set `Params_b_sample.09_gene_depth.gene_depth_source: orf` in the config) to calculate mean depth for each ORF directly from the mapping BAM and ORF coordinates. Use `--gene-depth-source contig` to inherit the parent contig depth. The default is `orf` for `paired-rna`/`single-rna` and `contig` for other read types. This option affects gene/ORF quantification only; contig and genome abundance are unchanged. It is available in every BAM-backed mode (all modes except `r`), including `pmr --mags m/v/vm` and `--skip-level 2`/`3`.
+
 
 ### Configuration & Parameters
 
@@ -1144,6 +1150,10 @@ metalink b -i sample.tsv -d db_dir -w out_dir -j 4 --binning-metawrap-extra-args
 
 # MetaWRAP refinement: remove ambiguously assigned contigs
 metalink b -i sample.tsv -d db_dir -w out_dir -j 4 --metawrap-refinement-extra-args "--remove-ambiguous"
+
+# MAG quality: CheckM2 only (default), or combined CheckM + CheckM2
+metalink b -i sample.tsv -d db_dir -w out_dir -j 4 --bin-quality-method checkm2
+metalink b -i sample.tsv -d db_dir -w out_dir -j 4 --bin-quality-method checkm_checkm2
 
 # Prodigal: mask runs of N (-m) and bypass the Shine-Dalgarno trainer (-n)
 # (by default contigs are predicted with `-p meta` and MAGs with `-p single`)
@@ -1405,7 +1415,7 @@ results/b-sample/
 │   └── {sample}/                  # Consolidation/refinement of the three binner sets
 │       ├── concoct_bins/ maxbin2_bins/ metabat2_bins/   # plus *.contigs and *.stats sidecars
 │       ├── metawrap_50_10_bins/   # Refined bins passing the thresholds (bin.N.fa)
-│       ├── metawrap_50_10_bins.stats/.contigs/.Chdb.tsv  # Refinement reports
+│       ├── metawrap_50_10_bins.stats/.contigs/.Chdb.tsv/.quality_report.tsv  # Refinement reports (Chdb.tsv only in combined mode)
 │       ├── figures/               # Refinement summary figures
 │       └── work_files/            # (dir name reflects config, e.g. 50% completeness / 10% contamination)
 ├── 07_contigs/                    # Prodigal gene prediction + depth on filtered contigs
@@ -1415,7 +1425,7 @@ results/b-sample/
 │   ├── contigs_ffn_length/        # Per-gene lengths (extensionless file named {sample})
 │   ├── contigs_filter_depth/      # Per-contig depth (extensionless file named {sample})
 │   └── contigs_ORF_loci/          # ORF loci on contigs (extensionless file named {sample})
-└── 08_gather_bin_high_quality/    # High-quality MAGs selected by CheckM
+└── 08_gather_bin_high_quality/    # High-quality MAGs selected by the configured quality method
     ├── bin_genome_fna_raw/        # HQ bins, file renamed only, contig headers untouched
     │   └── {sample}/{sample}_bin.N.fa
     ├── bin_genome_fna_renamed/    # HQ bins, file renamed AND contig headers renamed
@@ -1426,7 +1436,8 @@ results/b-sample/
     ├── bin_protein_ffn_renamed/   # MAG gene sequences ({sample}/{sample}_bin.N.ffn)
     ├── bin_ffn_length/            # Per-gene lengths of MAGs
     ├── bin_ORF_loci/              # ORF loci on MAGs
-    ├── checkm_stats/              # CheckM quality reports ({sample}.csv)
+    ├── checkm_stats/              # CheckM quality reports ({sample}.csv; combined mode only)
+    └── checkm2_stats/             # CheckM2 quality report and dRep table ({sample}.quality_report.tsv and {sample}.csv)
 ```
 
 #### Contig mode (`c`) sample layout (extends `b`)
@@ -1474,7 +1485,6 @@ results/r-sample/
 
 ```
 results/m-sample/
-├── 01_checkm2/{sample}/           # CheckM2 quality assessment
 ├── 02_taxonomy/gtdbtk/            # GTDB-Tk taxonomy (or BAT)
 ├── 03_genome_stat/                # MAG genome statistics
 ├── 04_protein_stat/               # MAG protein statistics
@@ -1755,7 +1765,7 @@ The file follows the CAMI taxonomic profiling format with a metadata header and 
 ```
 # Taxonomic Profiling Output
 @SampleID:sample1
-@Version:0.3.12
+@Version:0.3.15
 @Ranks:superkingdom|phylum|class|order|family|genus|species|strain
 @TaxonomyID:/path/to/taxid_tax_lineage.tsv.gz
 @__program__:metalink c
@@ -1899,7 +1909,7 @@ One row per prokaryotic MAG (bin). Found at `results/m-sample/09_summary/{sample
 | `NewTax` | Novelty flag: `Known species`, `Unclassified species/genus/family/...` (first unclassified rank), `Root`, or `Unclassified` |
 | `Completeness2` / `Contamination2` | CheckM2 completeness / contamination (%) |
 | `Completeness_Model_Used` / `Translation_Table_Used` | CheckM2 model used for estimation / translation table used for gene prediction |
-| `Completeness1` / `Contamination1` / `strain_heterogeneity` | CheckM completeness / contamination / strain heterogeneity (%) |
+| `Completeness1` / `Contamination1` / `strain_heterogeneity` | CheckM completeness / contamination / strain heterogeneity (%); present only in `checkm_checkm2` mode, otherwise `NA` |
 | `GC (%)` … `N90`, `Total scaffolds/length (>= N bp)` | MAG scaffold statistics: GC content, scaffold count, total/N bases, average/longest/shortest scaffold length, L50/N50/L75/N75/L90/N90, and counts/lengths of scaffolds ≥ 1 Mb / 100 kb / 10 kb / 1 kb |
 | `Protein count` / `Coding bases` / `Coding density (%)` / `Average gene length` | Statistics of prodigal-predicted proteins: protein count, total coding bases (bp), coding density (100 × coding bases / total bases), and mean gene length (bp) |
 
@@ -1978,13 +1988,14 @@ The original MetaWRAP binning scripts only recognize uncompressed `.fastq` files
 
 This eliminates the need for manual decompression of large FASTQ files, reducing disk I/O and temporary storage requirements.
 
-#### 2. CheckM / dRep Result Consistency & Avoidance of Redundant CheckM Runs
+#### 2. MAG Quality / dRep Result Consistency & Avoidance of Redundant Quality Runs
 
 In the original MetaWRAP + dRep workflow, dereplicated MAGs from dRep are often re-evaluated by CheckM, leading to redundant quality assessment. Metalink optimizes this by:
-- **Caching CheckM results**: CheckM quality scores computed during the initial binning phase are cached
-- **Representative selection & result propagation**: For each dRep cluster, Metalink takes the representative genome from the dRep winner table (`Wdb.csv`), i.e. the highest-scoring genome per cluster; if `Wdb.csv` is missing or invalid, it falls back to the lexicographically largest genome ID. CheckM/CheckM2 statistics (completeness, contamination, strain heterogeneity) are merged directly onto each genome's own row by genome ID, and dRep reuses the pre-computed CheckM results via `--genomeInfo`, avoiding re-running CheckM on the dereplicated set
+- **Caching base quality results**: CheckM2 quality scores are always computed during the base phase; CheckM scores are added only with `--bin-quality-method checkm_checkm2`
+- **Representative selection & result propagation**: For each dRep cluster, Metalink takes the representative genome from the dRep winner table (`Wdb.csv`), i.e. the highest-scoring genome per cluster; if `Wdb.csv` is missing or invalid, it falls back to the lexicographically largest genome ID. Quality statistics are merged directly onto each genome's own row by genome ID. dRep reuses the selected base quality table via `--genomeInfo`: CheckM2 in `checkm2` mode and CheckM in `checkm_checkm2` mode, avoiding another CheckM run on the dereplicated set
+- **CheckM2-specific scoring**: CheckM2 does not report strain heterogeneity, so its dRep strain-heterogeneity contribution is zero rather than an estimated CheckM1 value
 
-This optimization reduces the computational cost of the binning-to-dereplication pipeline by **avoiding redundant CheckM evaluations** on dereplicated MAG sets, particularly impactful for large-scale projects with hundreds to thousands of MAGs.
+This optimization reduces the computational cost of the binning-to-dereplication pipeline by **avoiding redundant quality evaluations** on dereplicated MAG sets, particularly impactful for large-scale projects with hundreds to thousands of MAGs.
 
 ---
 
@@ -2164,4 +2175,4 @@ Additionally, please cite the underlying tools and databases used in your analys
 
 ## License
 
-Metalink is released under the GNU General Public License v3.0 (GPL-3.0). See [LICENSE](LICENSE) for details.
+Metalink original code is released under the MIT License. Bundled third-party components retain their respective licenses, including GPL-3.0-or-later (ViWrap), MIT (MetaWRAP), and AGPL-3.0-or-later (Binning_refiner). See [LICENSE](LICENSE) and [LICENSES](LICENSES) for details. The complete distribution remains subject to all applicable license obligations.

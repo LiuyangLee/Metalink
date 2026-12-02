@@ -1,4 +1,10 @@
 #!/usr/bin/env python3
+# SPDX-FileCopyrightText: 2022 Zhichao Zhou
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Based on ViWrap: https://github.com/AnantharamanLab/ViWrap
+# Metalink modifications (2026):
+# - Adapted project-level host-prediction merging to optional default/custom iPHoP outputs.
+# - Preserved output headers and deterministic ordering; updated summary arguments and paths.
 
 import sys
 import os

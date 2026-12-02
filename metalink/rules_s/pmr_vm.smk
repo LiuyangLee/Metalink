@@ -28,6 +28,7 @@ for item in folder_checks:
     if not os.path.isdir(item): os.mkdir(item)
 
 pmr_vm_sample_mapping_method = config["Params_pmr_vm_sample"]["03_mapping"]["method"]
+gene_depth_source = config["Params_b_sample"]["09_gene_depth"]["gene_depth_source"]
 #pmr_vm_sample_mapping_method=bwamem,bwamem2,strobealign,minibwa
 def _pmr_vm_get_mk(wildcards, rule_type):
     if pmr_vm_sample_mapping_method == "strobealign":
@@ -107,6 +108,7 @@ rule pmr_vm_project_02_quality_gate:
         mk = path + 'markers/pmr_vm-project/02_quality_gate/{project}.mk',
     params:
         MAGs_taxonomy_classify_method = MAGs_taxonomy_classify_method,
+        quality_method = config["Params_b_sample"]["06_bin_checkm"].get("quality_method", "checkm2"),
         MAGs_min_completeness1 = config["Params_pmr_vm_project"]["02_quality_gate"]["MAGs_min_completeness1"],
         MAGs_max_contamination1 = config["Params_pmr_vm_project"]["02_quality_gate"]["MAGs_max_contamination1"],
         MAGs_min_completeness2 = config["Params_pmr_vm_project"]["02_quality_gate"]["MAGs_min_completeness2"],
@@ -128,6 +130,7 @@ rule pmr_vm_project_02_quality_gate:
         mkdir -p $(dirname {log}) 2>/dev/null
         Rscript {Dir_script_metalink}/MAGs_m_quality_filter.cmd.R \
             --MAGs_taxonomy_classify_method {params.MAGs_taxonomy_classify_method} \
+            --quality_method {params.quality_method} \
             --in_MAGs_tax_detail {input.m_tax} \
             --MAGs_min_completeness1 {params.MAGs_min_completeness1} \
             --MAGs_max_contamination1 {params.MAGs_max_contamination1} \
@@ -664,6 +667,68 @@ rule pmr_vm_sample_03_coverm_contigs:
             -o {output.out_coverm} {params.extra_args} >> {log} 2>&1
         """
 
+if gene_depth_source == "orf":
+    rule pmr_vm_sample_03_orf_depth:
+        """Compute per-ORF mean depth from the combined mMAG+vMAG BAM and ORF coordinates."""
+        input:
+            bam = path + 'results/pmr_vm-sample/03_mapping/' + pmr_vm_sample_mapping_method + '/{project}/{sample}.bam',
+            host_ORF_loci = path + 'results/m-project/04_summary/{project}/bin_ORF_loci.gz',
+            virus_annotation = path + 'results/v-project/10_summary/' + pmr_vm_iphop_suffix + '/{project}/Virus_annotation_results.tsv',
+        output:
+            orf_depth = path + 'results/pmr_vm-sample/03_orf_depth/{project}/{sample}.tsv',
+            mMAG_orf_depth = path + 'results/pmr_vm-sample/03_orf_depth/{project}/{sample}.mMAG.tsv',
+            vMAG_orf_depth = path + 'results/pmr_vm-sample/03_orf_depth/{project}/{sample}.vMAG.tsv',
+        conda:
+            config["conda_envs"]["metalink-main"]
+        params:
+            min_read_percent_identity = config["Params_b_sample"]["09_gene_depth"]["min_read_percent_identity"],
+            min_read_aligned_length = config["Params_b_sample"]["09_gene_depth"]["min_read_aligned_length"],
+        threads: config["Params_pmr_vm_sample"]["03_coverm_contigs"]["threads"]
+        log:
+            path + 'logs/pmr_vm-sample/03_orf_depth/{project}/{sample}.log'
+        benchmark:
+            path + 'benchmarks/pmr_vm-sample/03_orf_depth/{project}/{sample}.benchmark'
+        shell:
+            """
+            host_tmp={output.orf_depth}.host_loci.tmp
+            virus_tmp={output.orf_depth}.virus_loci.tmp
+            host_depth={output.mMAG_orf_depth}
+            virus_depth={output.vMAG_orf_depth}
+            rm -f "$host_tmp" "$virus_tmp"
+            if [ -s {input.host_ORF_loci} ]; then zcat {input.host_ORF_loci} > "$host_tmp" 2>> {log}; fi
+            if [ -s {input.virus_annotation} ]; then cp {input.virus_annotation} "$virus_tmp" 2>> {log}; fi
+            if [ -s {input.bam} ] && [ -s "$host_tmp" ]; then
+                python {Dir_script_metalink}/compute_orf_depth.py \
+                    --bam {input.bam} \
+                    --orf-loci "$host_tmp" \
+                    --input-format orf_loci \
+                    --min-read-percent-identity {params.min_read_percent_identity} \
+                    --min-read-aligned-length {params.min_read_aligned_length} \
+                    --threads {threads} \
+                    --skip-missing-contigs \
+                    --out "$host_depth" >> {log} 2>&1
+            else
+                printf 'qaccver\tORFLen\tAvg_fold\n' > "$host_depth"
+            fi
+            if [ -s {input.bam} ] && [ -s "$virus_tmp" ]; then
+                python {Dir_script_metalink}/compute_orf_depth.py \
+                    --bam {input.bam} \
+                    --orf-loci "$virus_tmp" \
+                    --input-format virus_annotation \
+                    --viral-contig-from-genome \
+                    --min-read-percent-identity {params.min_read_percent_identity} \
+                    --min-read-aligned-length {params.min_read_aligned_length} \
+                    --threads {threads} \
+                    --skip-missing-contigs \
+                    --out "$virus_depth" >> {log} 2>&1
+            else
+                printf 'qaccver\tORFLen\tAvg_fold\n' > "$virus_depth"
+            fi
+            cat "$host_depth" > {output.orf_depth}
+            tail -n +2 "$virus_depth" >> {output.orf_depth}
+            rm -f "$host_tmp" "$virus_tmp"
+            """
+
 rule pmr_vm_project_04_merge:
     input:
         coverm = expand(path + 'results/pmr_vm-sample/03_coverm_MAGs/{project}/{sample}.tsv', project=PROJECT_INDEX, sample=SAMPLE_INDEX),
@@ -704,6 +769,8 @@ rule pmr_vm_sample_05_merge_tax_fun_depth:
         merge_file = path + 'results/pmr_vm-project/04_summary/{project}/mMAG_vMAG_species_abundance_matrix.tsv',
         MAGs_depth = path + 'results/pmr_vm-sample/03_coverm_MAGs/{project}/{sample}.tsv',
         contigs_depth = path + 'results/pmr_vm-sample/03_coverm_contigs/{project}/{sample}.tsv',
+        mMAG_orf_depth = path + 'results/pmr_vm-sample/03_orf_depth/{project}/{sample}.mMAG.tsv' if gene_depth_source == "orf" else [],
+        vMAG_orf_depth = path + 'results/pmr_vm-sample/03_orf_depth/{project}/{sample}.vMAG.tsv' if gene_depth_source == "orf" else [],
         mk_gate = path + 'markers/pmr_vm-project/02_quality_gate/{project}.mk',
         vMAGs_summary_mk = path + 'markers/v-project/10_summary/done/{project}.mk',
     output:
@@ -736,6 +803,8 @@ rule pmr_vm_sample_05_merge_tax_fun_depth:
         out_CAMI_format = path + 'results/pmr_vm-sample/05_merge_tax_fun_depth/{project}/Taxa_abundance/{sample}.Taxa_abundance.CAMI_format.tsv',
         CAMI_format_output = config["Params_pmr_vm_sample"]["05_merge_tax_fun_depth"]["CAMI_format_output"],
         output_detail = config["Params_pmr_vm_sample"]["05_merge_tax_fun_depth"]["output_detail"],
+        mMAG_orf_depth_arg = lambda wc: f"--in_mMAG_orf_depth {path}results/pmr_vm-sample/03_orf_depth/{wc.project}/{wc.sample}.mMAG.tsv" if gene_depth_source == "orf" else "",
+        viral_orf_depth_arg = lambda wc: f"--in_viral_orf_depth {path}results/pmr_vm-sample/03_orf_depth/{wc.project}/{wc.sample}.vMAG.tsv" if gene_depth_source == "orf" else "",
     threads: config["Params_pmr_vm_sample"]["05_merge_tax_fun_depth"]["threads"]
     conda:
         config["conda_envs"]["metalink-main"]
@@ -790,6 +859,7 @@ rule pmr_vm_sample_05_merge_tax_fun_depth:
                 --in_vMAGs_ffn_length {params.vMAGs_ffn_length} \
                 --in_MAGs_depth {input.MAGs_depth} \
                 --in_contig_depth {input.contigs_depth} \
+                {params.viral_orf_depth_arg} \
                 --minORFLen {params.minORFLen} \
                 --KO_mode {params.KO_mode} \
                 --min_KO_num_in_one_taxon {params.min_KO_num_in_one_taxon} \
@@ -824,6 +894,7 @@ rule pmr_vm_sample_05_merge_tax_fun_depth:
                 --in_MAGs_depth {input.MAGs_depth} \
                 --in_MAGs_ffn_length {params.MAGs_ffn_length} \
                 --in_contig_depth {input.contigs_depth} \
+                {params.mMAG_orf_depth_arg} \
                 --minORFLen {params.minORFLen} \
                 --KO_mode {params.KO_mode} \
                 --min_KO_num_in_one_taxon {params.min_KO_num_in_one_taxon} \
@@ -860,6 +931,8 @@ rule pmr_vm_sample_05_merge_tax_fun_depth:
                 --in_MAGs_depth {input.MAGs_depth} \
                 --in_MAGs_ffn_length {params.MAGs_ffn_length} \
                 --in_contig_depth {input.contigs_depth} \
+                {params.mMAG_orf_depth_arg} \
+                {params.viral_orf_depth_arg} \
                 --in_vMAGs_tax_detail {params.vMAGs_tax_detail_filter} \
                 --in_vMAGs_ffn_length {params.vMAGs_ffn_length} \
                 --minORFLen {params.minORFLen} \
@@ -1394,6 +1467,8 @@ rule pmr_vm_sample_12_delete_bam:
         out_coverm = path + 'results/pmr_vm-sample/03_coverm_MAGs/{project}/{sample}.tsv',
         out_coverm_contigs = path + 'results/pmr_vm-sample/03_coverm_contigs/{project}/{sample}.tsv',
         bam_stats = path + 'results/pmr_vm-sample/04_bam_summary/{project}/{sample}.bam_stats.tsv',
+        mMAG_orf_depth = path + 'results/pmr_vm-sample/03_orf_depth/{project}/{sample}.mMAG.tsv' if gene_depth_source == "orf" else [],
+        vMAG_orf_depth = path + 'results/pmr_vm-sample/03_orf_depth/{project}/{sample}.vMAG.tsv' if gene_depth_source == "orf" else [],
     output:
         mk = path + 'markers/pmr_vm-sample/12_delete_bam/{project}/{sample}.mk'
     threads: 1

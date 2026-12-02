@@ -10,9 +10,10 @@ with open(os.path.join(this_directory, 'README_DETAIL.md')) as f:
 
 setup(
     name='metalink',
-    version='0.3.12',
+    version='0.3.15',
     url='https://github.com/LiuyangLee/Metalink',
-    license='GPL-3.0-only',
+    license='MIT AND GPL-3.0-or-later AND AGPL-3.0-or-later',
+    license_files=['LICENSE', 'LICENSES/*'],
     author='Liuyang Li',
     author_email='cyanobacteria@yeah.net',
     description=('Metalink: Joint taxonomic and functional profiling of metagenomes and metatranscriptomes across resolution scales.'),

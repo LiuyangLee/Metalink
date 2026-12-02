@@ -46,6 +46,8 @@ option_list <- list(
               help="in_contig_ffn_length.tsv"),
   make_option("--in_contig_depth", type="character", default=NULL,
               help="in_contig_depth.tsv"),
+  make_option("--in_contig_orf_depth", type="character", default=NULL,
+              help="in_contig_orf_depth.tsv (metatranscriptome: per-ORF mean depth)"),
   make_option("--minORFLen", type="numeric", default=0,
               help="Min threshhold for ORF length"),
   make_option("--in_read_length", type="character", default=NULL,
@@ -108,6 +110,7 @@ in_contig_tax_detail <- opt$in_contig_tax_detail
 in_contig_fun_detail <- opt$in_contig_fun_detail
 in_contig_ffn_length <- opt$in_contig_ffn_length
 in_contig_depth <- opt$in_contig_depth
+in_contig_orf_depth <- opt$in_contig_orf_depth
 minORFLen <- opt$minORFLen
 in_read_length <- opt$in_read_length
 KO_mode <- opt$KO_mode
@@ -524,6 +527,12 @@ Contigs_ffn_length[, sample_Contig := sub("_\\d*$", "", qaccver)]
 Contigs_ffn_length[, sample := tstrsplit(sample_Contig, "---", fixed = TRUE, keep = 1L)[[1]]]
 c_ffn_length_depth = depth[, .(sample_Contig, Avg_fold)][
   Contigs_ffn_length[, .(sample_Contig, qaccver, ORFLen, sample)], on = "sample_Contig"]
+c_ffn_length_depth[, Avg_fold := as.numeric(Avg_fold)]
+if (!is.null(in_contig_orf_depth) && file.exists(in_contig_orf_depth) && file.size(in_contig_orf_depth) > 0) {
+  cat(paste0('[',format(Sys.time(), "%Y-%m-%d %H:%M:%S"),']'),'Extract per-ORF depth from:',in_contig_orf_depth,'\n')
+  orf_depth = fread(in_contig_orf_depth, sep = '\t', header = T, select = c("qaccver", "Avg_fold"), data.table = T)
+  c_ffn_length_depth[orf_depth, on = "qaccver", Avg_fold := i.Avg_fold]
+}
 
 #qaccver	KO	Avg_fold	ContigLen	sumOrfBases	sumOrfDepth	ORFBases	ORFLen	ORFRA	ORFRA_Bases
 #ERR315798---k141_100008_10	K01999	12.3516	12590	362796110.85477	514164.52157	13747.3308	1113	24.0226610001881	37.8927182201883

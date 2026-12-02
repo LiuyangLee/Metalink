@@ -17,6 +17,7 @@ taxid_tax_path = config["Directory"]["database"]["taxid_tax_path"]
 taxid_fun_path = config["Directory"]["database"]["taxid_fun_path"]
 MAGs_taxonomy_classify_method = config["Params_m_sample"]["02_taxonomy"]["MAGs_taxonomy_classify_method"]
 MAGs_function_classify_method = config["Params_m_sample"]["08_function"]["MAGs_function_classify_method"]
+gene_depth_source = config["Params_b_sample"]["09_gene_depth"]["gene_depth_source"]
 
 folder_checks = [
                 path + 'results/',
@@ -36,6 +37,8 @@ rule vm_sample_05_merge_tax_fun_depth:
         reads_length = path + 'results/b-sample/01_trim_stats/{sample}_trimmed_s.fastq.stats',
         mags_ORF_loci = path + 'results/b-sample/08_gather_bin_high_quality/bin_ORF_loci/{sample}',
         vMAGs_summar_mk = path + 'markers/v-sample/10_summary/{sample}.mk',
+        bin_orf_depth = path + 'results/b-sample/08_gather_bin_high_quality/bin_orf_depth/{sample}' if gene_depth_source == "orf" else [],
+        viral_orf_depth = path + 'results/v-sample/10_summary/{sample}/viral_orf_depth.tsv' if gene_depth_source == "orf" else [],
     output:
         summary_Tax = path + 'results/vm-sample/05_merge_tax_fun_depth/summary/{sample}.summary_Tax.tsv',
         summary_ORF_KO = path + 'results/vm-sample/05_merge_tax_fun_depth/summary/{sample}.summary_ORF_KO.tsv',
@@ -60,6 +63,7 @@ rule vm_sample_05_merge_tax_fun_depth:
         MAGs_tax_detail = path + 'results/vm-sample/05_merge_tax_fun_depth/{sample}.mMAG_summary_info.filter.tsv',
         MAGs_fun_detail = path + 'results/m-sample/08_function/' + MAGs_function_classify_method + '/annotations/{sample}.' + MAGs_function_classify_method + '.annotations.gz',
         merge_detail = path + 'results/vm-sample/05_merge_tax_fun_depth/detail_for_each_seq/{sample}.detail_for_each_seq.tsv',
+        quality_method = config["Params_b_sample"]["06_bin_checkm"].get("quality_method", "checkm2"),
         MAGs_min_completeness1 = config["Params_vm_sample"]["05_merge_tax_fun_depth"]["MAGs_min_completeness1"],
         MAGs_max_contamination1 = config["Params_vm_sample"]["05_merge_tax_fun_depth"]["MAGs_max_contamination1"],
         MAGs_min_completeness2 = config["Params_vm_sample"]["05_merge_tax_fun_depth"]["MAGs_min_completeness2"],
@@ -73,6 +77,8 @@ rule vm_sample_05_merge_tax_fun_depth:
         out_CAMI_format = path + 'results/vm-sample/05_merge_tax_fun_depth/Taxa_abundance/{sample}.Taxa_abundance.CAMI_format.tsv',
         CAMI_format_output = config["Params_vm_sample"]["05_merge_tax_fun_depth"]["CAMI_format_output"],
         output_detail = config["Params_vm_sample"]["05_merge_tax_fun_depth"]["output_detail"],
+        mMAG_orf_depth_arg = lambda wc: f"--in_mMAG_orf_depth {path}results/b-sample/08_gather_bin_high_quality/bin_orf_depth/{wc.sample}" if gene_depth_source == "orf" else "",
+        viral_orf_depth_arg = lambda wc: f"--in_viral_orf_depth {path}results/v-sample/10_summary/{wc.sample}/viral_orf_depth.tsv" if gene_depth_source == "orf" else "",
     threads: config["Params_vm_sample"]["05_merge_tax_fun_depth"]["threads"]
     conda:
         config["conda_envs"]["metalink-main"]
@@ -98,6 +104,7 @@ rule vm_sample_05_merge_tax_fun_depth:
             echo "Filtering mMAGs for {wildcards.sample}" >> {log}
             Rscript {Dir_script_metalink}/MAGs_m_quality_filter.cmd.R \
                 --MAGs_taxonomy_classify_method {params.MAGs_taxonomy_classify_method} \
+                --quality_method {params.quality_method} \
                 --in_MAGs_tax_detail {input.MAGs_tax_detail} \
                 --MAGs_min_completeness1 {params.MAGs_min_completeness1} \
                 --MAGs_max_contamination1 {params.MAGs_max_contamination1} \
@@ -149,6 +156,7 @@ rule vm_sample_05_merge_tax_fun_depth:
         elif [ -n "$vMAGs_miss" ] && [ -z "$mMAGs_miss" ]; then
             echo "vMAGs inputs missing/empty; falling back to m-mode for {wildcards.sample}" >> {log}
             Rscript {Dir_script_metalink}/combine_taxonomy_function_depth.m.cmd.R \
+                {params.mMAG_orf_depth_arg} \
                 --in_taxid_fun {params.taxid_fun} \
                 --MAGs_taxonomy_classify_method {params.MAGs_taxonomy_classify_method} \
                 --MAGs_function_classify_method {params.MAGs_function_classify_method} \
@@ -186,6 +194,8 @@ rule vm_sample_05_merge_tax_fun_depth:
         else
             echo "vMAGs and mMAGs present, running vMAGs-mMAGs merge." >> {log}
             Rscript {Dir_script_metalink}/combine_taxonomy_function_depth.vm.cmd.R \
+                {params.mMAG_orf_depth_arg} \
+                {params.viral_orf_depth_arg} \
                 --in_taxid_tax {params.taxid_tax} \
                 --in_taxid_fun {params.taxid_fun} \
                 --MAGs_taxonomy_classify_method {params.MAGs_taxonomy_classify_method} \

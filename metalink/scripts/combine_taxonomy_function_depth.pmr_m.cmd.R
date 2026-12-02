@@ -45,6 +45,8 @@ option_list <- list(
               help="in_MAGs_ffn_length.tsv"),
   make_option("--in_contig_depth", type="character", default=NULL,
               help="in_contig_depth.tsv"),
+  make_option("--in_mMAG_orf_depth", type="character", default=NULL,
+              help="in_mMAG_orf_depth.tsv (metatranscriptome: per-ORF mean depth)"),
   make_option("--minORFLen", type="numeric", default=0,
               help="Min threshhold for ORF length"),
   make_option("--sample_name", type="character", default=NULL,
@@ -109,6 +111,7 @@ in_MAGs_fun_detail <- opt$in_MAGs_fun_detail
 in_MAGs_depth <- opt$in_MAGs_depth
 in_MAGs_ffn_length <- opt$in_MAGs_ffn_length
 in_contig_depth <- opt$in_contig_depth
+in_mMAG_orf_depth <- opt$in_mMAG_orf_depth
 minORFLen <- opt$minORFLen
 sample_name <- opt$sample_name
 KO_mode <- opt$KO_mode
@@ -696,6 +699,12 @@ m_ffn_length_depth = depth[
   mags_ffn_length[, .(sample_Contig, qaccver, ORFLen, sample, genome)],
   on = "sample_Contig"
 ][, .(sample_Contig, qaccver, ORFLen, sample, Avg_fold, genome)]
+m_ffn_length_depth[, Avg_fold := as.numeric(Avg_fold)]
+if (!is.null(in_mMAG_orf_depth) && file.exists(in_mMAG_orf_depth) && file.size(in_mMAG_orf_depth) > 0) {
+  cat(paste0('[',format(Sys.time(), "%Y-%m-%d %H:%M:%S"),']'),'Extract per-ORF depth from:',in_mMAG_orf_depth,'\n')
+  orf_depth = fread(in_mMAG_orf_depth, sep = '\t', header = T, select = c("qaccver", "Avg_fold"), data.table = T)
+  m_ffn_length_depth[orf_depth, on = "qaccver", Avg_fold := i.Avg_fold]
+}
 
 if (KO_mode == "split_multiple_KOs") {
   cat(paste0('[',format(Sys.time(), "%Y-%m-%d %H:%M:%S"),']'),'Split the depth of an ORF with multiple KO annotations by evenly distributing the total value across all assigned KOs.','\n')

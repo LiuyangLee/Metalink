@@ -20,6 +20,13 @@ log_info(f"Working directory is set to: {os.getcwd()}")
 mode = config.get("mode", "b")
 read_type = config.get("read_type", "paired")
 
+default_gene_depth_source = "orf" if read_type in ("paired-rna", "single-rna") else "contig"
+gene_depth_params = config["Params_b_sample"].setdefault("09_gene_depth", {})
+gene_depth_source = gene_depth_params.get("gene_depth_source", default_gene_depth_source)
+if gene_depth_source not in ("orf", "contig"):
+    raise ValueError(f"gene_depth_source must be 'orf' or 'contig', got: {gene_depth_source}")
+gene_depth_params["gene_depth_source"] = gene_depth_source
+
 # Derive database sub-paths that metalink deliberately leaves out of the
 # generated config (they follow a fixed layout under the base paths; an
 # explicitly configured value always wins).

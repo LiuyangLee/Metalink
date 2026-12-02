@@ -32,6 +32,7 @@ CAT_taxonomy_virus_db = config["Directory"]["database"]["CAT_taxonomy_virus_db"]
 CAT_taxonomy_virus_tax = config["Directory"]["database"]["CAT_taxonomy_virus_tax"]
 identify_method = config["Params_v_sample"]["01_virus_identify"]["identify_method"]
 virus_length_limit = config["Params_v_sample"]["01_virus_identify"]["virus_length_limit"]
+gene_depth_source = config["Params_b_sample"]["09_gene_depth"]["gene_depth_source"]
 
 path = config["Directory"]["work"]
 path = os.path.join(path, '')
@@ -897,9 +898,46 @@ rule v_sample_11_visualize:
         touch {output.mk}
         """
 
+if gene_depth_source == "orf":
+    rule v_sample_10_viral_orf_depth:
+        """Compute per-ORF mean depth from the viral BAM and ORF coordinates."""
+        input:
+            bam = path + 'results/v-sample/03_mapping/' + v_sample_mapping_method + '/{sample}/{sample}.bam',
+            mk = path + 'markers/v-sample/10_summary/{sample}.mk',
+        output:
+            orf_depth = path + 'results/v-sample/10_summary/{sample}/viral_orf_depth.tsv',
+        params:
+            virus_annotation = path + 'results/v-sample/10_summary/{sample}/Virus_annotation_results.tsv',
+            min_read_percent_identity = config["Params_b_sample"]["09_gene_depth"]["min_read_percent_identity"],
+            min_read_aligned_length = config["Params_b_sample"]["09_gene_depth"]["min_read_aligned_length"],
+        conda:
+            config["conda_envs"]["metalink-main"]
+        threads: 8
+        log:
+            path + 'logs/v-sample/10_viral_orf_depth/{sample}.log'
+        benchmark:
+            path + 'benchmarks/v-sample/10_viral_orf_depth/{sample}.benchmark'
+        shell:
+            """
+            if [ -s {input.bam} ] && [ -s {params.virus_annotation} ]; then
+                python {Dir_script_metalink}/compute_orf_depth.py \
+                    --bam {input.bam} \
+                    --orf-loci {params.virus_annotation} \
+                    --input-format virus_annotation \
+                    --min-read-percent-identity {params.min_read_percent_identity} \
+                    --min-read-aligned-length {params.min_read_aligned_length} \
+                    --threads {threads} \
+                    --out {output.orf_depth} > {log} 2>&1
+            else
+                echo "BAM or virus annotation missing/empty; writing empty ORF depth file." > {log}
+                printf 'qaccver\tORFLen\tAvg_fold\n' > {output.orf_depth}
+            fi
+            """
+
 rule v_sample_12_delete_bam:
     input:
         out_coverm = path + 'results/v-sample/09_coverm/{sample}/bin_coverage.tsv',
+        viral_orf_depth = path + 'results/v-sample/10_summary/{sample}/viral_orf_depth.tsv' if gene_depth_source == "orf" else [],
     output:
         mk = path + 'markers/v-sample/12_delete_bam/{sample}.mk'
     threads: 1

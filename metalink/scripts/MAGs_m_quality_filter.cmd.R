@@ -34,6 +34,7 @@ if (length(script_path) == 0 || script_path == "") {
 source(file.path(dirname(script_path), "RLib.r"))
 option_list <- list(
   make_option(c("--MAGs_taxonomy_classify_method"), type="character", default=NULL, help="gtdbtk or BAT"),
+  make_option(c("--quality_method"), type="character", default="checkm2", help="checkm2 or checkm_checkm2"),
   make_option(c("--in_MAGs_tax_detail"), type="character", default=NULL, help="in_MAGs_tax_detail.tsv"),
   make_option(c("--MAGs_min_completeness1"), type="double", default=0, help="Minimum completeness threshold (%) for MAGs quality filtering (default: 0)"),
   make_option(c("--MAGs_max_contamination1"), type="double", default=100, help="Maximum contamination threshold (%) for MAGs quality filtering (default: 100)"),
@@ -44,6 +45,7 @@ option_list <- list(
 )
 opt <- parse_args(OptionParser(option_list=option_list))
 MAGs_taxonomy_classify_method <- opt$MAGs_taxonomy_classify_method
+quality_method <- opt$quality_method
 in_MAGs_tax_detail <- opt$in_MAGs_tax_detail
 MAGs_min_completeness1 <- opt$MAGs_min_completeness1
 MAGs_max_contamination1 <- opt$MAGs_max_contamination1
@@ -56,6 +58,9 @@ verbose <- opt$verbose
 #################################################################
 if (is.null(MAGs_taxonomy_classify_method) || !MAGs_taxonomy_classify_method %in% c("gtdbtk","BAT")) {
   stop("--MAGs_taxonomy_classify_method must be 'gtdbtk' or 'BAT'")
+}
+if (is.null(quality_method) || !quality_method %in% c("checkm2", "checkm_checkm2")) {
+  stop("--quality_method must be 'checkm2' or 'checkm_checkm2'")
 }
 validate_MAGs_param <- function(param_value, param_name, min_val = 0, max_val = 100) {
   if (is.null(param_value) || is.na(param_value) || is.nan(param_value)) {
@@ -72,6 +77,7 @@ MAGs_min_completeness2 <- validate_MAGs_param(MAGs_min_completeness2, "MAGs_min_
 MAGs_max_contamination2 <- validate_MAGs_param(MAGs_max_contamination2, "MAGs_max_contamination2")
 
 cat(paste0('[',format(Sys.time(), "%Y-%m-%d %H:%M:%S"),']'),'Parameter --MAGs_taxonomy_classify_method:',MAGs_taxonomy_classify_method,'\n')
+cat(paste0('[',format(Sys.time(), "%Y-%m-%d %H:%M:%S"),']'),'Parameter --quality_method:',quality_method,'\n')
 cat(paste0('[',format(Sys.time(), "%Y-%m-%d %H:%M:%S"),']'),'Parameter --MAGs_min_completeness1:',MAGs_min_completeness1,'\n')
 cat(paste0('[',format(Sys.time(), "%Y-%m-%d %H:%M:%S"),']'),'Parameter --MAGs_max_contamination1:',MAGs_max_contamination1,'\n')
 cat(paste0('[',format(Sys.time(), "%Y-%m-%d %H:%M:%S"),']'),'Parameter --MAGs_min_completeness2:',MAGs_min_completeness2,'\n')
@@ -85,7 +91,11 @@ MAG_tax_detail = fread(in_MAGs_tax_detail,  sep = "\t", colClasses = list(charac
 colnames(MAG_tax_detail)[1] = "genome"
 cat(paste0('[',format(Sys.time(), "%Y-%m-%d %H:%M:%S"),']'),'Total MAGs extracted:',nrow(MAG_tax_detail), '\n')
 
-quality_cols <- c("Completeness1","Contamination1","Completeness2","Contamination2")
+if (quality_method == "checkm2") {
+  quality_cols <- c("Completeness2", "Contamination2")
+} else {
+  quality_cols <- c("Completeness1", "Contamination1", "Completeness2", "Contamination2")
+}
 missing_quality_cols <- setdiff(quality_cols, colnames(MAG_tax_detail))
 if (length(missing_quality_cols) > 0) {
   stop(paste0("ERROR: column(s) not found in ", in_MAGs_tax_detail, ": ", paste(missing_quality_cols, collapse = ", ")))
@@ -95,11 +105,17 @@ if (n_na_quality > 0) {
   cat(paste0('[',format(Sys.time(), "%Y-%m-%d %H:%M:%S"),']'),'WARNING:',in_MAGs_tax_detail,'contains',n_na_quality,'NA value(s) in Completeness/Contamination columns; the corresponding MAGs will be removed by quality filtering, please check the upstream data','\n')
 }
 
-MAG_tax_detail <- MAG_tax_detail %>%
-  filter(Completeness1 >= MAGs_min_completeness1,
-         Contamination1 <= MAGs_max_contamination1,
-         Completeness2 >= MAGs_min_completeness2,
-         Contamination2 <= MAGs_max_contamination2)
+if (quality_method == "checkm2") {
+  MAG_tax_detail <- MAG_tax_detail %>%
+    filter(Completeness2 >= MAGs_min_completeness2,
+           Contamination2 <= MAGs_max_contamination2)
+} else {
+  MAG_tax_detail <- MAG_tax_detail %>%
+    filter(Completeness1 >= MAGs_min_completeness1,
+           Contamination1 <= MAGs_max_contamination1,
+           Completeness2 >= MAGs_min_completeness2,
+           Contamination2 <= MAGs_max_contamination2)
+}
 
 # MAGs marked "CheckM_filter" have no dRep assignment (excluded from the dRep
 # input upstream); they can never be found in the dereplicated reference, so

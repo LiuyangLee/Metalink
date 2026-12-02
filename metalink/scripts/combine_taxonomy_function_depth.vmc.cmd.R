@@ -99,6 +99,12 @@ option_list <- list(
               help="in_contig_ffn_length.tsv"),
   make_option("--in_contig_depth", type="character", default=NULL,
               help="in_contig_depth.tsv"),
+  make_option("--in_mMAG_orf_depth", type="character", default=NULL,
+              help="in_mMAG_orf_depth.tsv (per-ORF mean depth for mMAGs)"),
+  make_option("--in_contig_orf_depth", type="character", default=NULL,
+              help="in_contig_orf_depth.tsv (per-ORF mean depth for unbinned contigs)"),
+  make_option("--in_viral_orf_depth", type="character", default=NULL,
+              help="in_viral_orf_depth.tsv (per-ORF mean depth for vMAGs)"),
   make_option("--in_contigs_ORF_loci", type="character", default=NULL,
               help="contigs_ORF_loci.tsv"),
   make_option("--in_mags_ORF_loci", type="character", default=NULL,
@@ -181,6 +187,9 @@ in_MAGs_ffn_length <- opt$in_MAGs_ffn_length
 in_read_length <- opt$in_read_length
 in_contig_ffn_length <- opt$in_contig_ffn_length
 in_contig_depth <- opt$in_contig_depth
+in_mMAG_orf_depth <- opt$in_mMAG_orf_depth
+in_contig_orf_depth <- opt$in_contig_orf_depth
+in_viral_orf_depth <- opt$in_viral_orf_depth
 in_contigs_ORF_loci <- opt$in_contigs_ORF_loci
 in_mags_ORF_loci <- opt$in_mags_ORF_loci
 in_vMAGs_tax_detail <- opt$in_vMAGs_tax_detail
@@ -1201,6 +1210,26 @@ vmc_ffn_length_depth = merge.data.table(
   by = "genome_Contig", all.x = TRUE)
 vmc_ffn_length_depth = vmc_ffn_length_depth[
   , .(sample_Contig, qaccver, ORFLen, Avg_fold, genome_Contig, sample, Source)]
+
+vmc_ffn_length_depth[, Avg_fold := as.numeric(Avg_fold)]
+if (!is.null(in_mMAG_orf_depth) && file.exists(in_mMAG_orf_depth) && file.size(in_mMAG_orf_depth) > 0) {
+  cat(paste0('[',format(Sys.time(), "%Y-%m-%d %H:%M:%S"),']'),'Extract per-ORF depth for mMAGs from:',in_mMAG_orf_depth,'\n')
+  orf_depth = fread(in_mMAG_orf_depth, sep = '\t', header = T, select = c("qaccver", "Avg_fold"), data.table = T)
+  orf_depth[, Source := "mMAG"]
+  vmc_ffn_length_depth[orf_depth, on = .(qaccver, Source), Avg_fold := i.Avg_fold]
+}
+if (!is.null(in_contig_orf_depth) && file.exists(in_contig_orf_depth) && file.size(in_contig_orf_depth) > 0) {
+  cat(paste0('[',format(Sys.time(), "%Y-%m-%d %H:%M:%S"),']'),'Extract per-ORF depth for contigs from:',in_contig_orf_depth,'\n')
+  contig_orf_depth = fread(in_contig_orf_depth, sep = '\t', header = T, select = c("qaccver", "Avg_fold"), data.table = T)
+  contig_orf_depth[, Source := "Contig"]
+  vmc_ffn_length_depth[contig_orf_depth, on = .(qaccver, Source), Avg_fold := i.Avg_fold]
+}
+if (!is.null(in_viral_orf_depth) && file.exists(in_viral_orf_depth) && file.size(in_viral_orf_depth) > 0) {
+  cat(paste0('[',format(Sys.time(), "%Y-%m-%d %H:%M:%S"),']'),'Extract per-ORF depth for vMAGs from:',in_viral_orf_depth,'\n')
+  viral_orf_depth = fread(in_viral_orf_depth, sep = '\t', header = T, select = c("qaccver", "Avg_fold"), data.table = T)
+  viral_orf_depth[, Source := "vMAG"]
+  vmc_ffn_length_depth[viral_orf_depth, on = .(qaccver, Source), Avg_fold := i.Avg_fold]
+}
 
 if (!("genome_Contig" %in% colnames(vmc_taxonomy)))
   colnames(vmc_taxonomy)[ncol(vmc_taxonomy)] = "genome_Contig"

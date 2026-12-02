@@ -98,6 +98,8 @@ option_list <- list(
               help="in_read_fna_length.tsv (per-read length for long reads)"),
   make_option("--in_contig_depth", type="character", default=NULL,
               help="in_contig_depth.tsv"),
+  make_option("--in_contig_orf_depth", type="character", default=NULL,
+              help="in_contig_orf_depth.tsv (metatranscriptome: per-ORF mean depth for contig branch)"),
   make_option("--in_read_length", type="character", default=NULL,
               help="sample_trimmed_1.fastq.stats"),
   make_option("--sample_name", type="character", default=NULL,
@@ -172,6 +174,7 @@ in_contig_ffn_length <- opt$in_contig_ffn_length
 in_read_ffn_length <- opt$in_read_ffn_length
 in_read_fna_length <- opt$in_read_fna_length
 in_contig_depth <- opt$in_contig_depth
+in_contig_orf_depth <- opt$in_contig_orf_depth
 in_read_length <- opt$in_read_length
 sample_name <- opt$sample_name
 read_type <- opt$read_type
@@ -829,6 +832,12 @@ if (CAMI_format_output) {
 
 c_ffn_length_depth = c_depth[Contigs_ffn_length, on = "sample_Contig"]
 c_ffn_length_depth = c_ffn_length_depth[, .(sample_Contig, qaccver, ORFLen, Avg_fold, sample, Source)]
+c_ffn_length_depth[, Avg_fold := as.numeric(Avg_fold)]
+if (!is.null(in_contig_orf_depth) && file.exists(in_contig_orf_depth) && file.size(in_contig_orf_depth) > 0) {
+  cat(paste0('[',format(Sys.time(), "%Y-%m-%d %H:%M:%S"),']'),'Extract per-ORF depth for contig branch from:',in_contig_orf_depth,'\n')
+  orf_depth = fread(in_contig_orf_depth, sep = '\t', header = T, select = c("qaccver", "Avg_fold"), data.table = T)
+  c_ffn_length_depth[orf_depth, on = "qaccver", Avg_fold := i.Avg_fold]
+}
 
 read_ffn_length_depth = read_ffn_length[, .(sample_Contig, qaccver, ORFLen, Source)]
 read_ffn_length_depth[, `:=`(Avg_fold = 1, sample = sample_name)]

@@ -18,6 +18,7 @@ taxid_fun_path = config["Directory"]["database"]["taxid_fun_path"]
 KO_length_ref_path = config["Directory"]["script"]["KO_length_ref_path"]
 contigs_taxonomy_classify_method = config["Params_c_sample"]["01_taxonomy"]["contigs_taxonomy_classify_method"]
 contigs_function_classify_method = config["Params_c_sample"]["02_function"]["contigs_function_classify_method"]
+gene_depth_source = config["Params_b_sample"]["09_gene_depth"]["gene_depth_source"]
 
 
 folder_checks = [
@@ -314,6 +315,8 @@ rule cr_sample_05_merge_tax_fun_depth:
         contigs_fun_mk = path + 'markers/c-sample/02_function/classify_done/{sample}.mk',
         contigs_depth = path + 'results/b-sample/07_contigs/contigs_filter_depth/{sample}',
         contigs_ffn_length = path + 'results/b-sample/07_contigs/contigs_ffn_length/{sample}',
+        contigs_orf_depth = path + 'results/b-sample/07_contigs/contigs_orf_depth/{sample}' if gene_depth_source == "orf" else [],
+
         reads_singleton_tax_detail = path + 'results/cr-sample/03_taxonomy/kraken2/unmapped_reads_singleton/{sample}.kraken2.read2classification.tsv.gz',
         reads_fun_mk = path + 'markers/cr-sample/04_function/classify_done/{sample}.mk',
         reads_length = path + 'results/b-sample/01_trim_stats/{sample}_trimmed_s.fastq.stats',
@@ -349,6 +352,7 @@ rule cr_sample_05_merge_tax_fun_depth:
         CAMI_format_output = config["Params_cr_sample"]["05_merge_tax_fun_depth"]["CAMI_format_output"],
         output_detail = config["Params_cr_sample"]["05_merge_tax_fun_depth"]["output_detail"],
         reads_fna_length_arg = lambda wc: f'--in_read_fna_length {path}results/cr-sample/02_FragGeneScanRs/{wc.sample}_unmapped_s.fna_length.gz' if READ_TYPE in _long_read_types else '',
+        contig_orf_depth_arg = lambda wc: f"--in_contig_orf_depth {path}results/b-sample/07_contigs/contigs_orf_depth/{wc.sample}" if gene_depth_source == "orf" else "",
     threads: config["Params_cr_sample"]["05_merge_tax_fun_depth"]["threads"]
     conda:
         config["conda_envs"]["metalink-main"]
@@ -392,6 +396,7 @@ rule cr_sample_05_merge_tax_fun_depth:
                 --in_contig_fun_detail {params.contigs_fun_detail} \
                 --in_contig_ffn_length {input.contigs_ffn_length} \
                 --in_contig_depth {input.contigs_depth} \
+                {params.contig_orf_depth_arg} \
                 --in_read_length {input.reads_length} \
                 --minORFLen {params.minORFLen} \
                 --KO_mode {params.KO_mode} \
@@ -471,6 +476,7 @@ rule cr_sample_05_merge_tax_fun_depth:
                 --in_read_ffn_length {input.reads_ffn_length} \
                 {params.reads_fna_length_arg} \
                 --in_contig_depth {input.contigs_depth} \
+                {params.contig_orf_depth_arg} \
                 --in_read_length {input.reads_length} \
                 --sample_name {wildcards.sample} \
                 --read_type {params.read_type} \

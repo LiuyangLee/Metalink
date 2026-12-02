@@ -19,6 +19,8 @@ taxid_tax_path = config["Directory"]["database"]["taxid_tax_path"]
 taxid_fun_path = config["Directory"]["database"]["taxid_fun_path"]
 MAGs_taxonomy_classify_method = config["Params_m_sample"]["02_taxonomy"]["MAGs_taxonomy_classify_method"]
 MAGs_function_classify_method = config["Params_m_sample"]["08_function"]["MAGs_function_classify_method"]
+bin_quality_method = config["Params_b_sample"]["06_bin_checkm"].get("quality_method", "checkm2")
+primary_qc_stats_dir = "checkm2_stats" if bin_quality_method == "checkm2" else "checkm_stats"
 
 folder_checks = [
                 path + 'results/',
@@ -53,7 +55,7 @@ rule m_project_01_drep_project_99:
     threads: config["Params_m_project"]["01_drep_project_99"]["threads"]
     params:
         in_path = expand(path + 'results/m-sample/05_drep_eachsample_99/{sample}/dereplicated_genomes/',sample=SAMPLE_INDEX),
-        each_checkm = expand(path + 'results/b-sample/08_gather_bin_high_quality/checkm_stats/{sample}.csv',sample=SAMPLE_INDEX),
+        each_checkm = expand(path + 'results/b-sample/08_gather_bin_high_quality/' + primary_qc_stats_dir + '/{sample}.csv',sample=SAMPLE_INDEX),
         g_path = path + 'results/m-project/tmp/{project}/genome_path_drep99.list',
         cat_checkm = path + 'results/m-project/tmp/{project}/genomeInfo_drep99.csv',
         out_path = path + 'results/m-project/01_drep_project_99/{project}/',
@@ -190,8 +192,10 @@ rule m_project_04_summary:
         sample_function_mk = expand(path + 'markers/m-sample/08_function/classify_done/{sample}.mk', sample=SAMPLE_INDEX),
         each_info = expand(path + 'results/m-sample/09_summary/{sample}/mMAG_summary_info.tsv', sample=SAMPLE_INDEX),
         each_MAGs_ffn_length = expand(path + 'results/b-sample/08_gather_bin_high_quality/bin_ffn_length/{sample}', sample=SAMPLE_INDEX),
+        each_MAGs_ORF_loci = expand(path + 'results/b-sample/08_gather_bin_high_quality/bin_ORF_loci/{sample}', sample=SAMPLE_INDEX),
     output:
         cat_info = path + 'results/m-project/04_summary/{project}/mMAG_summary_info.tsv',
+        ORF_loci = path + 'results/m-project/04_summary/{project}/bin_ORF_loci.gz',
     threads: 1
     conda:
         config["conda_envs"]["metalink-main"]
@@ -205,6 +209,7 @@ rule m_project_04_summary:
         MAGs_fun_detail = expand(path + 'results/m-sample/08_function/' + MAGs_function_classify_method + '/annotations/{sample}.' + MAGs_function_classify_method + '.annotations.gz',sample=SAMPLE_INDEX),
         cat_fun_detail = path + 'results/m-project/04_summary/{project}/MAGs_protein.' + MAGs_function_classify_method + '.annotations',
         cat_info_bin_ffn_length = path + 'results/m-project/04_summary/{project}/bin_ffn_length',
+        cat_info_bin_ORF_loci = path + 'results/m-project/04_summary/{project}/bin_ORF_loci',
     priority: 20
     log:
         path + 'logs/m-project/04_summary/{project}.log'
@@ -262,6 +267,24 @@ rule m_project_04_summary:
         done 2>> {log}
 
         pigz -p {threads} -r -f {params.cat_info_bin_ffn_length} 2>> {log}
+
+        #######  bin_ORF_loci
+        rm -f "{params.cat_info_bin_ORF_loci}" >>{log} 2>&1
+        first=true
+        for f in {input.each_MAGs_ORF_loci}; do
+            if [ -s "$f" ]; then
+                if $first; then
+                    cat "$f" >> "{params.cat_info_bin_ORF_loci}"
+                    first=false
+                else
+                    tail -n +2 "$f" >> "{params.cat_info_bin_ORF_loci}"
+                fi
+            else
+                echo "[WARN] Skip invalid or empty bin_ORF_loci file: '$f'" >> {log}
+            fi
+        done 2>> {log}
+
+        pigz -p {threads} -r -f {params.cat_info_bin_ORF_loci} 2>> {log}
 
         #######  mMAG_summary_info
         rm -f "{params.cat_info}" >>{log} 2>&1

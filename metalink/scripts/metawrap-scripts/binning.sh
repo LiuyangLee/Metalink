@@ -1,4 +1,11 @@
 #!/usr/bin/env bash
+# SPDX-FileCopyrightText: 2018 Gherman Uritskiy
+# SPDX-License-Identifier: MIT
+# Based on MetaWRAP: https://github.com/bxlab/metaWRAP
+# Metalink modifications (2026):
+# - Added external BAM input and fastq.gz/read-filename handling.
+# - Forwarded depth thresholds and cleaned stale outputs to avoid duplicated contigs.
+# - Replaced global MetaWRAP configuration with local helper-script paths.
 
 ##############################################################################################################################################################
 #

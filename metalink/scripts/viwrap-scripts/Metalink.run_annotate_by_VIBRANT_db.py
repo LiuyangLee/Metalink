@@ -1,4 +1,10 @@
 #!/usr/bin/env python3
+# SPDX-FileCopyrightText: 2022 Zhichao Zhou
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Based on ViWrap: https://github.com/AnantharamanLab/ViWrap
+# Metalink modifications (2026):
+# - Limited annotation to vs_vb and geNomad paths with fna inputs/outputs.
+# - Recreated temporary directories safely and removed the unused DVF branch.
 
 try:
     import warnings

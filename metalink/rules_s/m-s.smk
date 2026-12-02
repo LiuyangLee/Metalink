@@ -19,14 +19,16 @@ taxid_tax_path = config["Directory"]["database"]["taxid_tax_path"]
 taxid_fun_path = config["Directory"]["database"]["taxid_fun_path"]
 MAGs_taxonomy_classify_method = config["Params_m_sample"]["02_taxonomy"]["MAGs_taxonomy_classify_method"]
 MAGs_function_classify_method = config["Params_m_sample"]["08_function"]["MAGs_function_classify_method"]
+gene_depth_source = config["Params_b_sample"]["09_gene_depth"]["gene_depth_source"]
 checkm2_db = config["Directory"]["database"]["checkm2_db"]
 gtdbtk_db = config["Directory"]["database"]["gtdbtk_db"]
+bin_quality_method = config["Params_b_sample"]["06_bin_checkm"].get("quality_method", "checkm2")
+primary_qc_stats_dir = "checkm2_stats" if bin_quality_method == "checkm2" else "checkm_stats"
 
 folder_checks = [
                 path + 'results/',
                 path + 'results/m-sample/',
                 path + 'results/m-sample/tmp/',
-                path + 'results/m-sample/01_checkm2/',
                 path + 'results/m-sample/05_drep_eachsample_99/',
                 path + 'results/m-sample/06_drep_eachsample_95/',
                 path + 'results/m-sample/08_function/',
@@ -55,44 +57,6 @@ def get_m_sample_08_function_classify_rule_mk(wildcards):
     else:
         raise ValueError(f"Unknown MAGs_function_classify_method for m: {MAGs_function_classify_method}")
 
-
-rule m_sample_01_checkm2:
-    input:
-        mk = path + 'markers/b-sample/08_bin_prodigal/{sample}.mk',
-    output:
-        mk = path + 'markers/m-sample/01_checkm2/{sample}.mk'
-    params:
-        in_path = path + 'results/b-sample/08_gather_bin_high_quality/bin_genome_fna_renamed/{sample}/',
-        quality = path + 'results/m-sample/01_checkm2/{sample}/',
-        genometype = "fna",
-        checkm2_db = checkm2_db,
-        extra_args = config["Params_m_sample"]["01_checkm2"]["extra_args"],
-    threads: config["Params_m_sample"]["01_checkm2"]["threads"]
-    conda:
-        config["conda_envs"]["metalink-checkm2"]
-    priority: 10
-    log:
-        path + 'logs/m-sample/01_checkm2/{sample}.log'
-    benchmark:
-        path + 'benchmarks/m-sample/01_checkm2/{sample}.benchmark'
-    shell:
-        """
-        if [ -d "{params.in_path}" ] && [ -n "$(ls -A {params.in_path})" ]; then
-            echo "Found bins in {params.in_path}, running checkm2..." > {log}
-            echo "[CheckM2 CMD] checkm2 predict -t {threads} --input {params.in_path} -x {params.genometype} --force --output-directory {params.quality} {params.extra_args}" >> {log}
-            mkdir -p {params.quality}
-            checkm2 predict \
-                -t {threads} \
-                --input {params.in_path} \
-                -x {params.genometype} \
-                --database_path {params.checkm2_db} \
-                --force \
-                --output-directory {params.quality} {params.extra_args} >> {log} 2>&1
-        else
-            echo "No bins found in {params.in_path}, skipping checkm2." >> {log}
-        fi
-        touch {output.mk}
-        """
 
 rule m_sample_02_taxonomy_gtdbtk:
     priority: 10
@@ -226,7 +190,7 @@ rule m_sample_03_genome_stat:
 rule m_sample_04_protein_stat:
     input:
         mk = path + 'markers/b-sample/08_bin_prodigal/{sample}.mk',
-        mk2 = path + 'markers/m-sample/01_checkm2/{sample}.mk',
+        mk2 = path + 'markers/b-sample/08_bin_prodigal/{sample}.mk',
     output:
         mk = path + 'markers/m-sample/04_protein_stat/{sample}.mk'
     threads: 1
@@ -261,7 +225,7 @@ rule m_sample_05_drep_eachsample_99:
         mk = path + 'markers/m-sample/05_drep_eachsample_99/{sample}.mk'
     threads: config["Params_m_sample"]["05_drep_eachsample_99"]["threads"]
     params:
-        checkm = path + 'results/b-sample/08_gather_bin_high_quality/checkm_stats/{sample}.csv',
+        checkm = path + 'results/b-sample/08_gather_bin_high_quality/' + primary_qc_stats_dir + '/{sample}.csv',
         g_path  = path + 'results/m-sample/tmp/05_drep_eachsample_99/{sample}.05_drep_eachsample_99.list',
         in_path = path + 'results/b-sample/08_gather_bin_high_quality/bin_genome_fa_renamed/{sample}/',
         out_path= path + 'results/m-sample/05_drep_eachsample_99/{sample}/',
@@ -443,7 +407,7 @@ rule m_sample_07_coverm_eachsample:
 rule m_sample_08_function_emapper:
     priority: 20
     input:
-        mk = path + 'markers/m-sample/01_checkm2/{sample}.mk',
+        mk = path + 'markers/b-sample/08_bin_prodigal/{sample}.mk',
     output:
         mk = path + 'markers/m-sample/08_function/emapper/{sample}.mk',
     threads: config["Params_m_sample"]["08_function"]["threads"]
@@ -542,7 +506,7 @@ rule m_sample_08_function_done:
 
 rule m_sample_09_summary:
     input:
-        mk1 = path + 'markers/m-sample/01_checkm2/{sample}.mk',
+        mk1 = path + 'markers/b-sample/08_bin_prodigal/{sample}.mk',
         mk2 = path + 'markers/m-sample/02_taxonomy/classify_done/{sample}.mk',
         mk3 = path + 'markers/m-sample/06_drep_eachsample_95/{sample}.mk',
         mk4 = path + 'markers/m-sample/03_genome_stat/{sample}.mk',
@@ -556,8 +520,9 @@ rule m_sample_09_summary:
     conda:
         config["conda_envs"]["metalink-main"]
     params:
-        checkM = path + 'results/b-sample/08_gather_bin_high_quality/checkm_stats/{sample}.csv',
-        checkM2 = path + 'results/m-sample/01_checkm2/{sample}/quality_report.tsv',
+        checkM = path + 'results/b-sample/08_gather_bin_high_quality/' + primary_qc_stats_dir + '/{sample}.csv',
+        checkM2 = path + 'results/b-sample/08_gather_bin_high_quality/checkm2_stats/{sample}.quality_report.tsv',
+        quality_method = bin_quality_method,
         gtdbtk_arc = path + 'results/m-sample/02_taxonomy/gtdbtk/{sample}/gtdbtk.ar53.summary.tsv',
         gtdbtk_bac = path + 'results/m-sample/02_taxonomy/gtdbtk/{sample}/gtdbtk.bac120.summary.tsv',
         taxid_tax = taxid_tax_path,
@@ -609,10 +574,11 @@ rule m_sample_09_summary:
             fi
         fi
 
-        if [ ! -s {params.checkM2} ] || [ ! -s {params.MAGs_tax_detail} ] || [ ! -s {params.checkM} ] || \
+        if [ ! -s {params.checkM2} ] || [ ! -s {params.MAGs_tax_detail} ] || \
         [ ! -s {params.MAGs_03_genome_stat} ] || [ ! -s {params.MAGs_04_protein_stat} ] || \
         [ ! -s {input.coverm} ] || [ ! -s {params.drep_99_Cdb} ] || [ ! -s {params.drep_95_Cdb} ] || \
-        [ ! -s {params.drep_95_Wdb} ] || [ ! -s {params.drep_99_Wdb} ]; then
+        [ ! -s {params.drep_95_Wdb} ] || [ ! -s {params.drep_99_Wdb} ] || \
+        [ "{params.quality_method}" = "checkm_checkm2" ] && [ ! -s {params.checkM} ]; then
             echo "One or more input files empty/missing for {wildcards.sample}, skipping summary." >>{log}
             touch {output.genome} {output.species}
         else
@@ -622,6 +588,7 @@ rule m_sample_09_summary:
                 --in_taxid_tax {params.taxid_tax} \
                 --taxonomy_classify_method {params.MAGs_taxonomy_classify_method} \
                 --taxonomy {params.MAGs_tax_detail} \
+                --quality_method {params.quality_method} \
                 --checkM {params.checkM} \
                 --genome_stat {params.MAGs_03_genome_stat} \
                 --protein_stat {params.MAGs_04_protein_stat} \

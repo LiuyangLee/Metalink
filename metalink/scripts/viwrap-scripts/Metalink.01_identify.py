@@ -1,4 +1,11 @@
 #!/usr/bin/env python3
+# SPDX-FileCopyrightText: 2022 Zhichao Zhou
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Based on ViWrap: https://github.com/AnantharamanLab/ViWrap
+# Metalink modifications (2026):
+# - Added empty-input/result handling and placeholder outputs for downstream rules.
+# - Added length validation, VS2 group/output options, and CheckV coordinate handling.
+# - Switched to fna outputs and geNomad conservative mode; updated contig ID handling.
 
 import sys
 import os
@@ -10,7 +17,6 @@ from pathlib import Path
 from glob import glob
 import shutil
 from Bio import SeqIO
-# modified from ViWrap
 
 try:
     import warnings
@@ -915,6 +921,15 @@ def main(args):
         elif args['identify_method'] == 'genomad_vs_vb':
             prepare_output_dir(args['genomad_vs_vb_outdir'])
             make_empty_virus_outputs(args['genomad_vs_vb_outdir'], prefix='final_virus')
+
+    if args['identify_method'] == 'genomad':
+        for ext in ('fna', 'ffn', 'faa', 'annotation.txt'):
+            shutil.copyfile(os.path.join(args['genomad_outdir'], f'final_genomad_virus.{ext}'),
+                            os.path.join(args['genomad_outdir'], f'final_virus.{ext}'))
+    elif args['identify_method'] == 'vs_vb':
+        for ext in ('fna', 'ffn', 'faa', 'annotation.txt'):
+            shutil.copyfile(os.path.join(args['virsorter_outdir'], f'final_vs2_virus.{ext}'),
+                            os.path.join(args['virsorter_outdir'], f'final_virus.{ext}'))
 
 
 def cli():

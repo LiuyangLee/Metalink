@@ -1,5 +1,10 @@
 #!/usr/bin/env python3
-# metalink modified version
+# SPDX-FileCopyrightText: 2022 Zhichao Zhou
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Based on ViWrap: https://github.com/AnantharamanLab/ViWrap
+# Metalink modifications (2026):
+# - Updated the custom-MAG host-database workflow to fna inputs and direct output paths.
+# - Added GTDB outgroup resolution, GTDBTK_DATA_PATH setup, and command logging.
 import sys
 import os
 import argparse
@@ -10,7 +15,7 @@ from datetime import datetime
 from pathlib import Path
 from glob import glob
 import shutil
-# modified from ViWrap
+
 
 try:
     import warnings

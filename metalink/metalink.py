@@ -264,6 +264,15 @@ def _validate_target_stage(config, mode):
     config[key[0]][key[1]] = stage
 
 
+def _validate_bin_quality_method(config):
+    key = ['Params_b_sample', '06_bin_checkm', 'quality_method']
+    method = _get_nested(config, key, 'checkm2')
+    if method not in ('checkm2', 'checkm_checkm2'):
+        raise ValueError(
+            "Invalid quality_method {!r} in {}; choose one of checkm2/checkm_checkm2.".format(
+                method, ' -> '.join(key)))
+
+
 def _validate_read_type_assembly_method(config, mode, skip_level=0):
     """Validate that read_type and assembly_method are compatible.
 
@@ -977,6 +986,8 @@ def make_config(mode, input_tsv, threads, cli_overrides, config_f, db_dir=None,
 
     for opt_name, (yaml_path, default, *_ ) in PARAMS_HELP[mode].items():
         user_val = cli_overrides.get(opt_name)
+        if opt_name == 'gene_depth_source' and user_val is None:
+            user_val = 'orf' if cfg['read_type'] in {'paired-rna', 'single-rna'} else 'contig'
         if user_val is not None:
             option_name = f"--{opt_name.replace('_', '-')}"
             if mode == 'pmr':
@@ -997,6 +1008,7 @@ def make_config(mode, input_tsv, threads, cli_overrides, config_f, db_dir=None,
     _validate_read_type_assembly_method(cfg, mode, skip_level)
     _validate_bracken_level(cfg, mode)
     _validate_target_stage(cfg, mode)
+    _validate_bin_quality_method(cfg)
 
     _rules_dir = _rules_dir_for(cfg['read_type'])
     _targets_dir = _targets_dir_for(cfg['read_type'])
@@ -1162,30 +1174,40 @@ PARAMS_HELP = {
         'metawrap_refinement_extra_args': (
             ['Params_b_sample', '06_metawrap_bin_refinement', 'extra_args'], '', str,
             '06_metawrap_bin_refinement: Extra arguments forwarded to metaWRAP bin_refinement (e.g., "--remove-ambiguous").'),
+        'bin_quality_method': (
+            ['Params_b_sample', '06_bin_checkm', 'quality_method'], 'checkm2', str,
+            '06_bin_checkm: MAG quality assessment method, one of [checkm2/checkm_checkm2].'),
         'bin_checkm_threads': (
             ['Params_b_sample', '06_bin_checkm', 'threads'], 8, int,
-            '06_bin_checkm or 06_metawrap_bin_refinement: Threads.'),
+            '06_bin_checkm or 06_bin_checkm2, and 06_metawrap_bin_refinement: Shared threads.'),
         'bin_min_completeness': (
             ['Params_b_sample', '06_bin_checkm', 'min_completeness'], 50, float,
-            '06_bin_checkm or 06_metawrap_bin_refinement: Minimum completeness (%) bin filtering, e.g. 50 for 50%.'),
+            '06_bin_checkm or 06_bin_checkm2, and 06_metawrap_bin_refinement: Minimum completeness (%) bin filtering, e.g. 50 for 50%.'),
         'bin_max_contamination': (
             ['Params_b_sample', '06_bin_checkm', 'max_contamination'], 10, float,
-            '06_bin_checkm or 06_metawrap_bin_refinement: Maximum contamination (%) bin filtering, e.g. 10 for 10%.'),
+            '06_bin_checkm or 06_bin_checkm2, and 06_metawrap_bin_refinement: Maximum contamination (%) bin filtering, e.g. 10 for 10%.'),
         'bin_min_quality_score': (
             ['Params_b_sample', '06_bin_checkm', 'min_quality_score'], 50, float,
-            '06_bin_checkm: Minimum quality score for bin filtering (GTDB-like), QS = completeness - 5*contamination, e.g. 50 for QS>=50.'),
+            '06_bin_checkm or 06_bin_checkm2: Minimum quality score for bin filtering (GTDB-like), QS = completeness - 5*contamination, e.g. 50 for QS>=50.'),
         'contigs_depth_sample_threads': (
             ['Params_b_sample', '07_contigs_depth', 'threads'], 8, int,
             '07_contigs_depth: Threads.'),
+        'depth_method': (
+            ['Params_b_sample', '07_contigs_depth', 'method'], 'trimmed_mean', str,
+            '07_contigs_depth: CoverM contig depth method: trimmed_mean or mean.'),
         'depth_min_read_percent_identity': (
             ['Params_b_sample', '07_contigs_depth', 'min_read_percent_identity'], 95, float,
             '\b\n07_contigs_depth: Exclude reads by overall percent identity [0-100] for contig depth estimation\n'
-            'using jgi_summarize_bam_contig_depths --percentIdentity, e.g. 95 for 95%.\n'
+            'using CoverM --min-read-percent-identity, e.g. 95 for 95%.\n'
             'Reads with percent identity below this threshold are excluded from depth calculation.\n'
             'Higher values increase stringency, retaining only high-quality alignments.'),
+        'depth_min_read_aligned_length': (
+            ['Params_b_sample', '07_contigs_depth', 'min_read_aligned_length'], 45, int,
+            '\b\n07_contigs_depth: Minimum aligned bases for reads used in contig depth estimation using CoverM --min-read-aligned-length.\n'
+            'Reads with fewer aligned bases are excluded; 0 disables this filter.'),
         'depth_contig_end_exclusion': (
             ['Params_b_sample', '07_contigs_depth', 'contig_end_exclusion'], 75, int,
-            '\b\n07_contigs_depth: Exclude bases at the ends of contig sequences for depth estimation using jgi_summarize_bam_contig_depths --maxEdgeBases.\n'
+            '\b\n07_contigs_depth: Exclude bases at the ends of contig sequences for depth estimation using CoverM --contig-end-exclusion.\n'
             'Bases within this distance from either end of a contig are ignored when calculating depth,\n'
             'preventing edge effects from partial alignments.'),
         'depth_min_contig_length': (
@@ -1201,6 +1223,17 @@ PARAMS_HELP = {
         'bin_prodigal_extra_args': (
             ['Params_b_sample', '08_bin_prodigal', 'extra_args'], '', str,
             '08_bin_prodigal: Extra arguments forwarded to prodigal for MAG gene prediction (e.g., "-m -n").'),
+        'gene_depth_source': (
+            ['Params_b_sample', '09_gene_depth', 'gene_depth_source'], 'contig', str,
+            '09_gene_depth: Gene depth source: "orf" computes per-ORF depth from the mapping BAM '
+            'and ORF coordinates; "contig" inherits the parent contig depth.'
+            ),
+        'orf_min_read_percent_identity': (
+            ['Params_b_sample', '09_gene_depth', 'min_read_percent_identity'], 95, float,
+            '09_gene_depth: Minimum overall percent identity [0-100] for reads used in ORF depth estimation; 0 disables this filter.'),
+        'orf_min_read_aligned_length': (
+            ['Params_b_sample', '09_gene_depth', 'min_read_aligned_length'], 45, int,
+            '09_gene_depth: Minimum aligned bases for reads used in ORF depth estimation; 0 disables this filter.'),
         'raw_stats_project_threads': (
             ['Params_b_project', '01_cat_raw_stats', 'threads'], 4, int,
             '01_cat_raw_stats: Threads.'),
@@ -1298,15 +1331,22 @@ PARAMS_HELP = {
         'contigs_depth_sample_threads': (
             ['Params_b_sample', '07_contigs_depth', 'threads'], 8, int,
             '07_contigs_depth: Threads.'),
+        'depth_method': (
+            ['Params_b_sample', '07_contigs_depth', 'method'], 'trimmed_mean', str,
+            '07_contigs_depth: CoverM contig depth method: trimmed_mean or mean.'),
         'depth_min_read_percent_identity': (
             ['Params_b_sample', '07_contigs_depth', 'min_read_percent_identity'], 95, float,
             '\b\n07_contigs_depth: Exclude reads by overall percent identity [0-100] for contig depth estimation\n'
-            'using jgi_summarize_bam_contig_depths --percentIdentity, e.g. 95 for 95%.\n'
+            'using CoverM --min-read-percent-identity, e.g. 95 for 95%.\n'
             'Reads with percent identity below this threshold are excluded from depth calculation.\n'
             'Higher values increase stringency, retaining only high-quality alignments.'),
+        'depth_min_read_aligned_length': (
+            ['Params_b_sample', '07_contigs_depth', 'min_read_aligned_length'], 45, int,
+            '\b\n07_contigs_depth: Minimum aligned bases for reads used in contig depth estimation using CoverM --min-read-aligned-length.\n'
+            'Reads with fewer aligned bases are excluded; 0 disables this filter.'),
         'depth_contig_end_exclusion': (
             ['Params_b_sample', '07_contigs_depth', 'contig_end_exclusion'], 75, int,
-            '\b\n07_contigs_depth: Exclude bases at the ends of contig sequences for depth estimation using jgi_summarize_bam_contig_depths --maxEdgeBases.\n'
+            '\b\n07_contigs_depth: Exclude bases at the ends of contig sequences for depth estimation using CoverM --contig-end-exclusion.\n'
             'Bases within this distance from either end of a contig are ignored when calculating depth,\n'
             'preventing edge effects from partial alignments.'),
         'depth_min_contig_length': (
@@ -1316,6 +1356,17 @@ PARAMS_HELP = {
         'contigs_prodigal_extra_args': (
             ['Params_b_sample', '07_contigs_depth', 'extra_args'], '', str,
             '07_contigs_depth: Extra arguments forwarded to prodigal for contig gene prediction (e.g., "-m -n").'),
+        'gene_depth_source': (
+            ['Params_b_sample', '09_gene_depth', 'gene_depth_source'], 'contig', str,
+            '09_gene_depth: Gene depth source: "orf" computes per-ORF depth from the mapping BAM '
+            'and ORF coordinates; "contig" inherits the parent contig depth.'
+            ),
+        'orf_min_read_percent_identity': (
+            ['Params_b_sample', '09_gene_depth', 'min_read_percent_identity'], 95, float,
+            '09_gene_depth: Minimum overall percent identity [0-100] for reads used in ORF depth estimation; 0 disables this filter.'),
+        'orf_min_read_aligned_length': (
+            ['Params_b_sample', '09_gene_depth', 'min_read_aligned_length'], 45, int,
+            '09_gene_depth: Minimum aligned bases for reads used in ORF depth estimation; 0 disables this filter.'),
         'raw_stats_project_threads': (
             ['Params_b_project', '01_cat_raw_stats', 'threads'], 4, int,
             '01_cat_raw_stats: Threads.'),
@@ -1610,15 +1661,22 @@ PARAMS_HELP = {
         'contigs_depth_sample_threads': (
             ['Params_b_sample', '07_contigs_depth', 'threads'], 8, int,
             '07_contigs_depth: Threads.'),
+        'depth_method': (
+            ['Params_b_sample', '07_contigs_depth', 'method'], 'trimmed_mean', str,
+            '07_contigs_depth: CoverM contig depth method: trimmed_mean or mean.'),
         'depth_min_read_percent_identity': (
             ['Params_b_sample', '07_contigs_depth', 'min_read_percent_identity'], 95, float,
             '\b\n07_contigs_depth: Exclude reads by overall percent identity [0-100] for contig depth estimation\n'
-            'using jgi_summarize_bam_contig_depths --percentIdentity, e.g. 95 for 95%.\n'
+            'using CoverM --min-read-percent-identity, e.g. 95 for 95%.\n'
             'Reads with percent identity below this threshold are excluded from depth calculation.\n'
             'Higher values increase stringency, retaining only high-quality alignments.'),
+        'depth_min_read_aligned_length': (
+            ['Params_b_sample', '07_contigs_depth', 'min_read_aligned_length'], 45, int,
+            '\b\n07_contigs_depth: Minimum aligned bases for reads used in contig depth estimation using CoverM --min-read-aligned-length.\n'
+            'Reads with fewer aligned bases are excluded; 0 disables this filter.'),
         'depth_contig_end_exclusion': (
             ['Params_b_sample', '07_contigs_depth', 'contig_end_exclusion'], 75, int,
-            '\b\n07_contigs_depth: Exclude bases at the ends of contig sequences for depth estimation using jgi_summarize_bam_contig_depths --maxEdgeBases.\n'
+            '\b\n07_contigs_depth: Exclude bases at the ends of contig sequences for depth estimation using CoverM --contig-end-exclusion.\n'
             'Bases within this distance from either end of a contig are ignored when calculating depth,\n'
             'preventing edge effects from partial alignments.'),
         'depth_min_contig_length': (
@@ -1628,6 +1686,17 @@ PARAMS_HELP = {
         'contigs_prodigal_extra_args': (
             ['Params_b_sample', '07_contigs_depth', 'extra_args'], '', str,
             '07_contigs_depth: Extra arguments forwarded to prodigal for contig gene prediction (e.g., "-m -n").'),
+        'gene_depth_source': (
+            ['Params_b_sample', '09_gene_depth', 'gene_depth_source'], 'contig', str,
+            '09_gene_depth: Gene depth source: "orf" computes per-ORF depth from the mapping BAM '
+            'and ORF coordinates; "contig" inherits the parent contig depth.'
+            ),
+        'orf_min_read_percent_identity': (
+            ['Params_b_sample', '09_gene_depth', 'min_read_percent_identity'], 95, float,
+            '09_gene_depth: Minimum overall percent identity [0-100] for reads used in ORF depth estimation; 0 disables this filter.'),
+        'orf_min_read_aligned_length': (
+            ['Params_b_sample', '09_gene_depth', 'min_read_aligned_length'], 45, int,
+            '09_gene_depth: Minimum aligned bases for reads used in ORF depth estimation; 0 disables this filter.'),
         'raw_stats_project_threads': (
             ['Params_b_project', '01_cat_raw_stats', 'threads'], 4, int,
             '01_cat_raw_stats: Threads.'),
@@ -2273,30 +2342,40 @@ PARAMS_HELP = {
         'metawrap_refinement_extra_args': (
             ['Params_b_sample', '06_metawrap_bin_refinement', 'extra_args'], '', str,
             '06_metawrap_bin_refinement: Extra arguments forwarded to metaWRAP bin_refinement (e.g., "--remove-ambiguous").'),
+        'bin_quality_method': (
+            ['Params_b_sample', '06_bin_checkm', 'quality_method'], 'checkm2', str,
+            '06_bin_checkm: MAG quality assessment method, one of [checkm2/checkm_checkm2].'),
         'bin_checkm_threads': (
             ['Params_b_sample', '06_bin_checkm', 'threads'], 8, int,
-            '06_bin_checkm or 06_metawrap_bin_refinement: Threads.'),
+            '06_bin_checkm or 06_bin_checkm2, and 06_metawrap_bin_refinement: Shared threads.'),
         'bin_min_completeness': (
             ['Params_b_sample', '06_bin_checkm', 'min_completeness'], 50, float,
-            '06_bin_checkm or 06_metawrap_bin_refinement: Minimum completeness (%) bin filtering, e.g. 50 for 50%.'),
+            '06_bin_checkm or 06_bin_checkm2, and 06_metawrap_bin_refinement: Minimum completeness (%) bin filtering, e.g. 50 for 50%.'),
         'bin_max_contamination': (
             ['Params_b_sample', '06_bin_checkm', 'max_contamination'], 10, float,
-            '06_bin_checkm or 06_metawrap_bin_refinement: Maximum contamination (%) bin filtering, e.g. 10 for 10%.'),
+            '06_bin_checkm or 06_bin_checkm2, and 06_metawrap_bin_refinement: Maximum contamination (%) bin filtering, e.g. 10 for 10%.'),
         'bin_min_quality_score': (
             ['Params_b_sample', '06_bin_checkm', 'min_quality_score'], 50, float,
-            '06_bin_checkm: Minimum quality score for bin filtering (GTDB-like), QS = completeness - 5*contamination, e.g. 50 for QS>=50.'),
+            '06_bin_checkm or 06_bin_checkm2: Minimum quality score for bin filtering (GTDB-like), QS = completeness - 5*contamination, e.g. 50 for QS>=50.'),
         'contigs_depth_sample_threads': (
             ['Params_b_sample', '07_contigs_depth', 'threads'], 8, int,
             '07_contigs_depth: Threads.'),
+        'depth_method': (
+            ['Params_b_sample', '07_contigs_depth', 'method'], 'trimmed_mean', str,
+            '07_contigs_depth: CoverM contig depth method: trimmed_mean or mean.'),
         'depth_min_read_percent_identity': (
             ['Params_b_sample', '07_contigs_depth', 'min_read_percent_identity'], 95, float,
             '\b\n07_contigs_depth: Exclude reads by overall percent identity [0-100] for contig depth estimation\n'
-            'using jgi_summarize_bam_contig_depths --percentIdentity, e.g. 95 for 95%.\n'
+            'using CoverM --min-read-percent-identity, e.g. 95 for 95%.\n'
             'Reads with percent identity below this threshold are excluded from depth calculation.\n'
             'Higher values increase stringency, retaining only high-quality alignments.'),
+        'depth_min_read_aligned_length': (
+            ['Params_b_sample', '07_contigs_depth', 'min_read_aligned_length'], 45, int,
+            '\b\n07_contigs_depth: Minimum aligned bases for reads used in contig depth estimation using CoverM --min-read-aligned-length.\n'
+            'Reads with fewer aligned bases are excluded; 0 disables this filter.'),
         'depth_contig_end_exclusion': (
             ['Params_b_sample', '07_contigs_depth', 'contig_end_exclusion'], 75, int,
-            '\b\n07_contigs_depth: Exclude bases at the ends of contig sequences for depth estimation using jgi_summarize_bam_contig_depths --maxEdgeBases.\n'
+            '\b\n07_contigs_depth: Exclude bases at the ends of contig sequences for depth estimation using CoverM --contig-end-exclusion.\n'
             'Bases within this distance from either end of a contig are ignored when calculating depth,\n'
             'preventing edge effects from partial alignments.'),
         'depth_min_contig_length': (
@@ -2312,6 +2391,17 @@ PARAMS_HELP = {
         'bin_prodigal_extra_args': (
             ['Params_b_sample', '08_bin_prodigal', 'extra_args'], '', str,
             '08_bin_prodigal: Extra arguments forwarded to prodigal for MAG gene prediction (e.g., "-m -n").'),
+        'gene_depth_source': (
+            ['Params_b_sample', '09_gene_depth', 'gene_depth_source'], 'contig', str,
+            '09_gene_depth: Gene depth source: "orf" computes per-ORF depth from the mapping BAM '
+            'and ORF coordinates; "contig" inherits the parent contig depth.'
+            ),
+        'orf_min_read_percent_identity': (
+            ['Params_b_sample', '09_gene_depth', 'min_read_percent_identity'], 95, float,
+            '09_gene_depth: Minimum overall percent identity [0-100] for reads used in ORF depth estimation; 0 disables this filter.'),
+        'orf_min_read_aligned_length': (
+            ['Params_b_sample', '09_gene_depth', 'min_read_aligned_length'], 45, int,
+            '09_gene_depth: Minimum aligned bases for reads used in ORF depth estimation; 0 disables this filter.'),
         'raw_stats_project_threads': (
             ['Params_b_project', '01_cat_raw_stats', 'threads'], 4, int,
             '01_cat_raw_stats: Threads.'),
@@ -2327,12 +2417,6 @@ PARAMS_HELP = {
         'gather_checkm_project_threads': (
             ['Params_b_project', '05_gather_project_bin_checkm_stats', 'threads'], 4, int,
             '05_gather_project_bin_checkm_stats: Threads.'),
-        'mmags_checkm2_threads': (
-            ['Params_m_sample', '01_checkm2', 'threads'], 8, int,
-            '01_checkm2: Threads.'),
-        'mmags_checkm2_extra_args': (
-            ['Params_m_sample', '01_checkm2', 'extra_args'], '', str,
-            '01_checkm2: Extra arguments forwarded to checkm2 predict (e.g., "--remove_intermediates").'),
         'mmags_taxonomy_classify_method': (
             ['Params_m_sample', '02_taxonomy', 'MAGs_taxonomy_classify_method'], 'gtdbtk', str,
             '02_taxonomy: mMAGs taxonomy classifier, should be one of the [gtdbtk/BAT].'
@@ -2452,11 +2536,11 @@ PARAMS_HELP = {
             '08_function_emapper: Extra arguments forwarded to eggNOG-mapper (e.g., "--pident 30").'),
         'merge_mmags_min_completeness1': (
             ['Params_m_sample', '05_merge_tax_fun_depth', 'MAGs_min_completeness1'], 50, float,
-            '02_quality_gate: Minimum completeness threshold (%) for CheckM1-based mMAG quality filtering [0-100], e.g., 50 for 50%.'
+            '02_quality_gate: Minimum completeness threshold (%) for CheckM1-based mMAG quality filtering (checkm_checkm2 mode only) [0-100], e.g., 50 for 50%.'
         ),
         'merge_mmags_max_contamination1': (
             ['Params_m_sample', '05_merge_tax_fun_depth', 'MAGs_max_contamination1'], 10, float,
-            '02_quality_gate: Maximum contamination threshold (%) for CheckM1-based mMAG quality filtering [0-100], e.g., 10 for 10%.'
+            '02_quality_gate: Maximum contamination threshold (%) for CheckM1-based mMAG quality filtering (checkm_checkm2 mode only) [0-100], e.g., 10 for 10%.'
         ),
         'merge_mmags_min_completeness2': (
             ['Params_m_sample', '05_merge_tax_fun_depth', 'MAGs_min_completeness2'], 50, float,
@@ -2727,30 +2811,40 @@ PARAMS_HELP = {
         'metawrap_refinement_extra_args': (
             ['Params_b_sample', '06_metawrap_bin_refinement', 'extra_args'], '', str,
             '06_metawrap_bin_refinement: Extra arguments forwarded to metaWRAP bin_refinement (e.g., "--remove-ambiguous").'),
+        'bin_quality_method': (
+            ['Params_b_sample', '06_bin_checkm', 'quality_method'], 'checkm2', str,
+            '06_bin_checkm: MAG quality assessment method, one of [checkm2/checkm_checkm2].'),
         'bin_checkm_threads': (
             ['Params_b_sample', '06_bin_checkm', 'threads'], 8, int,
-            '06_bin_checkm or 06_metawrap_bin_refinement: Threads.'),
+            '06_bin_checkm or 06_bin_checkm2, and 06_metawrap_bin_refinement: Shared threads.'),
         'bin_min_completeness': (
             ['Params_b_sample', '06_bin_checkm', 'min_completeness'], 50, float,
-            '06_bin_checkm or 06_metawrap_bin_refinement: Minimum completeness (%) bin filtering, e.g. 50 for 50%.'),
+            '06_bin_checkm or 06_bin_checkm2, and 06_metawrap_bin_refinement: Minimum completeness (%) bin filtering, e.g. 50 for 50%.'),
         'bin_max_contamination': (
             ['Params_b_sample', '06_bin_checkm', 'max_contamination'], 10, float,
-            '06_bin_checkm or 06_metawrap_bin_refinement: Maximum contamination (%) bin filtering, e.g. 10 for 10%.'),
+            '06_bin_checkm or 06_bin_checkm2, and 06_metawrap_bin_refinement: Maximum contamination (%) bin filtering, e.g. 10 for 10%.'),
         'bin_min_quality_score': (
             ['Params_b_sample', '06_bin_checkm', 'min_quality_score'], 50, float,
-            '06_bin_checkm: Minimum quality score for bin filtering (GTDB-like), QS = completeness - 5*contamination, e.g. 50 for QS>=50.'),
+            '06_bin_checkm or 06_bin_checkm2: Minimum quality score for bin filtering (GTDB-like), QS = completeness - 5*contamination, e.g. 50 for QS>=50.'),
         'contigs_depth_sample_threads': (
             ['Params_b_sample', '07_contigs_depth', 'threads'], 8, int,
             '07_contigs_depth: Threads.'),
+        'depth_method': (
+            ['Params_b_sample', '07_contigs_depth', 'method'], 'trimmed_mean', str,
+            '07_contigs_depth: CoverM contig depth method: trimmed_mean or mean.'),
         'depth_min_read_percent_identity': (
             ['Params_b_sample', '07_contigs_depth', 'min_read_percent_identity'], 95, float,
             '\b\n07_contigs_depth: Exclude reads by overall percent identity [0-100] for contig depth estimation\n'
-            'using jgi_summarize_bam_contig_depths --percentIdentity, e.g. 95 for 95%.\n'
+            'using CoverM --min-read-percent-identity, e.g. 95 for 95%.\n'
             'Reads with percent identity below this threshold are excluded from depth calculation.\n'
             'Higher values increase stringency, retaining only high-quality alignments.'),
+        'depth_min_read_aligned_length': (
+            ['Params_b_sample', '07_contigs_depth', 'min_read_aligned_length'], 45, int,
+            '\b\n07_contigs_depth: Minimum aligned bases for reads used in contig depth estimation using CoverM --min-read-aligned-length.\n'
+            'Reads with fewer aligned bases are excluded; 0 disables this filter.'),
         'depth_contig_end_exclusion': (
             ['Params_b_sample', '07_contigs_depth', 'contig_end_exclusion'], 75, int,
-            '\b\n07_contigs_depth: Exclude bases at the ends of contig sequences for depth estimation using jgi_summarize_bam_contig_depths --maxEdgeBases.\n'
+            '\b\n07_contigs_depth: Exclude bases at the ends of contig sequences for depth estimation using CoverM --contig-end-exclusion.\n'
             'Bases within this distance from either end of a contig are ignored when calculating depth,\n'
             'preventing edge effects from partial alignments.'),
         'depth_min_contig_length': (
@@ -2766,6 +2860,17 @@ PARAMS_HELP = {
         'bin_prodigal_extra_args': (
             ['Params_b_sample', '08_bin_prodigal', 'extra_args'], '', str,
             '08_bin_prodigal: Extra arguments forwarded to prodigal for MAG gene prediction (e.g., "-m -n").'),
+        'gene_depth_source': (
+            ['Params_b_sample', '09_gene_depth', 'gene_depth_source'], 'contig', str,
+            '09_gene_depth: Gene depth source: "orf" computes per-ORF depth from the mapping BAM '
+            'and ORF coordinates; "contig" inherits the parent contig depth.'
+            ),
+        'orf_min_read_percent_identity': (
+            ['Params_b_sample', '09_gene_depth', 'min_read_percent_identity'], 95, float,
+            '09_gene_depth: Minimum overall percent identity [0-100] for reads used in ORF depth estimation; 0 disables this filter.'),
+        'orf_min_read_aligned_length': (
+            ['Params_b_sample', '09_gene_depth', 'min_read_aligned_length'], 45, int,
+            '09_gene_depth: Minimum aligned bases for reads used in ORF depth estimation; 0 disables this filter.'),
         'raw_stats_project_threads': (
             ['Params_b_project', '01_cat_raw_stats', 'threads'], 4, int,
             '01_cat_raw_stats: Threads.'),
@@ -2781,12 +2886,6 @@ PARAMS_HELP = {
         'gather_checkm_project_threads': (
             ['Params_b_project', '05_gather_project_bin_checkm_stats', 'threads'], 4, int,
             '05_gather_project_bin_checkm_stats: Threads.'),
-        'mmags_checkm2_threads': (
-            ['Params_m_sample', '01_checkm2', 'threads'], 8, int,
-            '01_checkm2: Threads.'),
-        'mmags_checkm2_extra_args': (
-            ['Params_m_sample', '01_checkm2', 'extra_args'], '', str,
-            '01_checkm2: Extra arguments forwarded to checkm2 predict (e.g., "--remove_intermediates").'),
         'mmags_taxonomy_classify_method': (
             ['Params_m_sample', '02_taxonomy', 'MAGs_taxonomy_classify_method'], 'gtdbtk', str,
             '02_taxonomy: mMAGs taxonomy classifier, should be one of the [gtdbtk/BAT].'
@@ -2969,11 +3068,11 @@ PARAMS_HELP = {
             '02_function_kraken2: Extra arguments forwarded to kraken2 (e.g., "--memory-mapping").'),
         'merge_mmags_min_completeness1': (
             ['Params_mc_sample', '05_merge_tax_fun_depth', 'MAGs_min_completeness1'], 50, float,
-            '02_quality_gate: Minimum completeness threshold (%) for CheckM1-based mMAG quality filtering [0-100], e.g., 50 for 50%.'
+            '02_quality_gate: Minimum completeness threshold (%) for CheckM1-based mMAG quality filtering (checkm_checkm2 mode only) [0-100], e.g., 50 for 50%.'
         ),
         'merge_mmags_max_contamination1': (
             ['Params_mc_sample', '05_merge_tax_fun_depth', 'MAGs_max_contamination1'], 1, float,
-            '02_quality_gate: Maximum contamination threshold (%) for CheckM1-based mMAG quality filtering [0-100], e.g., 5 for 5%.'
+            '02_quality_gate: Maximum contamination threshold (%) for CheckM1-based mMAG quality filtering (checkm_checkm2 mode only) [0-100], e.g., 5 for 5%.'
         ),
         'merge_mmags_min_completeness2': (
             ['Params_mc_sample', '05_merge_tax_fun_depth', 'MAGs_min_completeness2'], 50, float,
@@ -3216,30 +3315,40 @@ PARAMS_HELP = {
         'metawrap_refinement_extra_args': (
             ['Params_b_sample', '06_metawrap_bin_refinement', 'extra_args'], '', str,
             '06_metawrap_bin_refinement: Extra arguments forwarded to metaWRAP bin_refinement (e.g., "--remove-ambiguous").'),
+        'bin_quality_method': (
+            ['Params_b_sample', '06_bin_checkm', 'quality_method'], 'checkm2', str,
+            '06_bin_checkm: MAG quality assessment method, one of [checkm2/checkm_checkm2].'),
         'bin_checkm_threads': (
             ['Params_b_sample', '06_bin_checkm', 'threads'], 8, int,
-            '06_bin_checkm or 06_metawrap_bin_refinement: Threads.'),
+            '06_bin_checkm or 06_bin_checkm2, and 06_metawrap_bin_refinement: Shared threads.'),
         'bin_min_completeness': (
             ['Params_b_sample', '06_bin_checkm', 'min_completeness'], 50, float,
-            '06_bin_checkm or 06_metawrap_bin_refinement: Minimum completeness (%) bin filtering, e.g. 50 for 50%.'),
+            '06_bin_checkm or 06_bin_checkm2, and 06_metawrap_bin_refinement: Minimum completeness (%) bin filtering, e.g. 50 for 50%.'),
         'bin_max_contamination': (
             ['Params_b_sample', '06_bin_checkm', 'max_contamination'], 10, float,
-            '06_bin_checkm or 06_metawrap_bin_refinement: Maximum contamination (%) bin filtering, e.g. 10 for 10%.'),
+            '06_bin_checkm or 06_bin_checkm2, and 06_metawrap_bin_refinement: Maximum contamination (%) bin filtering, e.g. 10 for 10%.'),
         'bin_min_quality_score': (
             ['Params_b_sample', '06_bin_checkm', 'min_quality_score'], 50, float,
-            '06_bin_checkm: Minimum quality score for bin filtering (GTDB-like), QS = completeness - 5*contamination, e.g. 50 for QS>=50.'),
+            '06_bin_checkm or 06_bin_checkm2: Minimum quality score for bin filtering (GTDB-like), QS = completeness - 5*contamination, e.g. 50 for QS>=50.'),
         'contigs_depth_sample_threads': (
             ['Params_b_sample', '07_contigs_depth', 'threads'], 8, int,
             '07_contigs_depth: Threads.'),
+        'depth_method': (
+            ['Params_b_sample', '07_contigs_depth', 'method'], 'trimmed_mean', str,
+            '07_contigs_depth: CoverM contig depth method: trimmed_mean or mean.'),
         'depth_min_read_percent_identity': (
             ['Params_b_sample', '07_contigs_depth', 'min_read_percent_identity'], 95, float,
             '\b\n07_contigs_depth: Exclude reads by overall percent identity [0-100] for contig depth estimation\n'
-            'using jgi_summarize_bam_contig_depths --percentIdentity, e.g. 95 for 95%.\n'
+            'using CoverM --min-read-percent-identity, e.g. 95 for 95%.\n'
             'Reads with percent identity below this threshold are excluded from depth calculation.\n'
             'Higher values increase stringency, retaining only high-quality alignments.'),
+        'depth_min_read_aligned_length': (
+            ['Params_b_sample', '07_contigs_depth', 'min_read_aligned_length'], 45, int,
+            '\b\n07_contigs_depth: Minimum aligned bases for reads used in contig depth estimation using CoverM --min-read-aligned-length.\n'
+            'Reads with fewer aligned bases are excluded; 0 disables this filter.'),
         'depth_contig_end_exclusion': (
             ['Params_b_sample', '07_contigs_depth', 'contig_end_exclusion'], 75, int,
-            '\b\n07_contigs_depth: Exclude bases at the ends of contig sequences for depth estimation using jgi_summarize_bam_contig_depths --maxEdgeBases.\n'
+            '\b\n07_contigs_depth: Exclude bases at the ends of contig sequences for depth estimation using CoverM --contig-end-exclusion.\n'
             'Bases within this distance from either end of a contig are ignored when calculating depth,\n'
             'preventing edge effects from partial alignments.'),
         'depth_min_contig_length': (
@@ -3255,6 +3364,17 @@ PARAMS_HELP = {
         'bin_prodigal_extra_args': (
             ['Params_b_sample', '08_bin_prodigal', 'extra_args'], '', str,
             '08_bin_prodigal: Extra arguments forwarded to prodigal for MAG gene prediction (e.g., "-m -n").'),
+        'gene_depth_source': (
+            ['Params_b_sample', '09_gene_depth', 'gene_depth_source'], 'contig', str,
+            '09_gene_depth: Gene depth source: "orf" computes per-ORF depth from the mapping BAM '
+            'and ORF coordinates; "contig" inherits the parent contig depth.'
+            ),
+        'orf_min_read_percent_identity': (
+            ['Params_b_sample', '09_gene_depth', 'min_read_percent_identity'], 95, float,
+            '09_gene_depth: Minimum overall percent identity [0-100] for reads used in ORF depth estimation; 0 disables this filter.'),
+        'orf_min_read_aligned_length': (
+            ['Params_b_sample', '09_gene_depth', 'min_read_aligned_length'], 45, int,
+            '09_gene_depth: Minimum aligned bases for reads used in ORF depth estimation; 0 disables this filter.'),
         'raw_stats_project_threads': (
             ['Params_b_project', '01_cat_raw_stats', 'threads'], 4, int,
             '01_cat_raw_stats: Threads.'),
@@ -3270,12 +3390,6 @@ PARAMS_HELP = {
         'gather_checkm_project_threads': (
             ['Params_b_project', '05_gather_project_bin_checkm_stats', 'threads'], 4, int,
             '05_gather_project_bin_checkm_stats: Threads.'),
-        'mmags_checkm2_threads': (
-            ['Params_m_sample', '01_checkm2', 'threads'], 8, int,
-            '01_checkm2: Threads.'),
-        'mmags_checkm2_extra_args': (
-            ['Params_m_sample', '01_checkm2', 'extra_args'], '', str,
-            '01_checkm2: Extra arguments forwarded to checkm2 predict (e.g., "--remove_intermediates").'),
         'mmags_taxonomy_classify_method': (
             ['Params_m_sample', '02_taxonomy', 'MAGs_taxonomy_classify_method'], 'gtdbtk', str,
             '02_taxonomy: mMAGs taxonomy classifier, should be one of the [gtdbtk/BAT].'
@@ -3535,11 +3649,11 @@ PARAMS_HELP = {
             '04_function_emapper: Extra arguments forwarded to eggNOG-mapper (e.g., "--pident 30").'),
         'merge_mmags_min_completeness1': (
             ['Params_mcr_sample', '05_merge_tax_fun_depth', 'MAGs_min_completeness1'], 50, float,
-            '02_quality_gate: Minimum completeness threshold (%) for CheckM1-based mMAG quality filtering [0-100], e.g., 50 for 50%.'
+            '02_quality_gate: Minimum completeness threshold (%) for CheckM1-based mMAG quality filtering (checkm_checkm2 mode only) [0-100], e.g., 50 for 50%.'
         ),
         'merge_mmags_max_contamination1': (
             ['Params_mcr_sample', '05_merge_tax_fun_depth', 'MAGs_max_contamination1'], 1, float,
-            '02_quality_gate: Maximum contamination threshold (%) for CheckM1-based mMAG quality filtering [0-100], e.g., 5 for 5%.'
+            '02_quality_gate: Maximum contamination threshold (%) for CheckM1-based mMAG quality filtering (checkm_checkm2 mode only) [0-100], e.g., 5 for 5%.'
         ),
         'merge_mmags_min_completeness2': (
             ['Params_mcr_sample', '05_merge_tax_fun_depth', 'MAGs_min_completeness2'], 50, float,
@@ -3788,30 +3902,40 @@ PARAMS_HELP = {
         'metawrap_refinement_extra_args': (
             ['Params_b_sample', '06_metawrap_bin_refinement', 'extra_args'], '', str,
             '06_metawrap_bin_refinement: Extra arguments forwarded to metaWRAP bin_refinement (e.g., "--remove-ambiguous").'),
+        'bin_quality_method': (
+            ['Params_b_sample', '06_bin_checkm', 'quality_method'], 'checkm2', str,
+            '06_bin_checkm: MAG quality assessment method, one of [checkm2/checkm_checkm2].'),
         'bin_checkm_threads': (
             ['Params_b_sample', '06_bin_checkm', 'threads'], 8, int,
-            '06_bin_checkm or 06_metawrap_bin_refinement: Threads.'),
+            '06_bin_checkm or 06_bin_checkm2, and 06_metawrap_bin_refinement: Shared threads.'),
         'bin_min_completeness': (
             ['Params_b_sample', '06_bin_checkm', 'min_completeness'], 50, float,
-            '06_bin_checkm or 06_metawrap_bin_refinement: Minimum completeness (%) bin filtering, e.g. 50 for 50%.'),
+            '06_bin_checkm or 06_bin_checkm2, and 06_metawrap_bin_refinement: Minimum completeness (%) bin filtering, e.g. 50 for 50%.'),
         'bin_max_contamination': (
             ['Params_b_sample', '06_bin_checkm', 'max_contamination'], 10, float,
-            '06_bin_checkm or 06_metawrap_bin_refinement: Maximum contamination (%) bin filtering, e.g. 10 for 10%.'),
+            '06_bin_checkm or 06_bin_checkm2, and 06_metawrap_bin_refinement: Maximum contamination (%) bin filtering, e.g. 10 for 10%.'),
         'bin_min_quality_score': (
             ['Params_b_sample', '06_bin_checkm', 'min_quality_score'], 50, float,
-            '06_bin_checkm: Minimum quality score for bin filtering (GTDB-like), QS = completeness - 5*contamination, e.g. 50 for QS>=50.'),
+            '06_bin_checkm or 06_bin_checkm2: Minimum quality score for bin filtering (GTDB-like), QS = completeness - 5*contamination, e.g. 50 for QS>=50.'),
         'contigs_depth_sample_threads': (
             ['Params_b_sample', '07_contigs_depth', 'threads'], 8, int,
             '07_contigs_depth: Threads.'),
+        'depth_method': (
+            ['Params_b_sample', '07_contigs_depth', 'method'], 'trimmed_mean', str,
+            '07_contigs_depth: CoverM contig depth method: trimmed_mean or mean.'),
         'depth_min_read_percent_identity': (
             ['Params_b_sample', '07_contigs_depth', 'min_read_percent_identity'], 95, float,
             '\b\n07_contigs_depth: Exclude reads by overall percent identity [0-100] for contig depth estimation\n'
-            'using jgi_summarize_bam_contig_depths --percentIdentity, e.g. 95 for 95%.\n'
+            'using CoverM --min-read-percent-identity, e.g. 95 for 95%.\n'
             'Reads with percent identity below this threshold are excluded from depth calculation.\n'
             'Higher values increase stringency, retaining only high-quality alignments.'),
+        'depth_min_read_aligned_length': (
+            ['Params_b_sample', '07_contigs_depth', 'min_read_aligned_length'], 45, int,
+            '\b\n07_contigs_depth: Minimum aligned bases for reads used in contig depth estimation using CoverM --min-read-aligned-length.\n'
+            'Reads with fewer aligned bases are excluded; 0 disables this filter.'),
         'depth_contig_end_exclusion': (
             ['Params_b_sample', '07_contigs_depth', 'contig_end_exclusion'], 75, int,
-            '\b\n07_contigs_depth: Exclude bases at the ends of contig sequences for depth estimation using jgi_summarize_bam_contig_depths --maxEdgeBases.\n'
+            '\b\n07_contigs_depth: Exclude bases at the ends of contig sequences for depth estimation using CoverM --contig-end-exclusion.\n'
             'Bases within this distance from either end of a contig are ignored when calculating depth,\n'
             'preventing edge effects from partial alignments.'),
         'depth_min_contig_length': (
@@ -3827,6 +3951,17 @@ PARAMS_HELP = {
         'bin_prodigal_extra_args': (
             ['Params_b_sample', '08_bin_prodigal', 'extra_args'], '', str,
             '08_bin_prodigal: Extra arguments forwarded to prodigal for MAG gene prediction (e.g., "-m -n").'),
+        'gene_depth_source': (
+            ['Params_b_sample', '09_gene_depth', 'gene_depth_source'], 'contig', str,
+            '09_gene_depth: Gene depth source: "orf" computes per-ORF depth from the mapping BAM '
+            'and ORF coordinates; "contig" inherits the parent contig depth.'
+            ),
+        'orf_min_read_percent_identity': (
+            ['Params_b_sample', '09_gene_depth', 'min_read_percent_identity'], 95, float,
+            '09_gene_depth: Minimum overall percent identity [0-100] for reads used in ORF depth estimation; 0 disables this filter.'),
+        'orf_min_read_aligned_length': (
+            ['Params_b_sample', '09_gene_depth', 'min_read_aligned_length'], 45, int,
+            '09_gene_depth: Minimum aligned bases for reads used in ORF depth estimation; 0 disables this filter.'),
         'raw_stats_project_threads': (
             ['Params_b_project', '01_cat_raw_stats', 'threads'], 4, int,
             '01_cat_raw_stats: Threads.'),
@@ -3842,12 +3977,6 @@ PARAMS_HELP = {
         'gather_checkm_project_threads': (
             ['Params_b_project', '05_gather_project_bin_checkm_stats', 'threads'], 4, int,
             '05_gather_project_bin_checkm_stats: Threads.'),
-        'mmags_checkm2_threads': (
-            ['Params_m_sample', '01_checkm2', 'threads'], 8, int,
-            '01_checkm2: Threads.'),
-        'mmags_checkm2_extra_args': (
-            ['Params_m_sample', '01_checkm2', 'extra_args'], '', str,
-            '01_checkm2: Extra arguments forwarded to checkm2 predict (e.g., "--remove_intermediates").'),
         'mmags_taxonomy_classify_method': (
             ['Params_m_sample', '02_taxonomy', 'MAGs_taxonomy_classify_method'], 'gtdbtk', str,
             '02_taxonomy: mMAGs taxonomy classifier, should be one of the [gtdbtk/BAT].'
@@ -4194,11 +4323,11 @@ PARAMS_HELP = {
             '03_coverm_contigs: Extra arguments forwarded to coverm contig (e.g., "--quiet").'),
         'mmags_min_completeness1': (
             ['Params_pmr_{mags}_project', '02_quality_gate', 'MAGs_min_completeness1'], 0, float,
-            '02_quality_gate: Minimum completeness threshold (%) for CheckM1-based mMAG quality filtering [0-100], e.g., 50 for 50%.'
+            '02_quality_gate: Minimum completeness threshold (%) for CheckM1-based mMAG quality filtering (checkm_checkm2 mode only) [0-100], e.g., 50 for 50%.'
         ),
         'mmags_max_contamination1': (
             ['Params_pmr_{mags}_project', '02_quality_gate', 'MAGs_max_contamination1'], 100, float,
-            '02_quality_gate: Maximum contamination threshold (%) for CheckM1-based mMAG quality filtering [0-100], e.g., 10 for 10%.'
+            '02_quality_gate: Maximum contamination threshold (%) for CheckM1-based mMAG quality filtering (checkm_checkm2 mode only) [0-100], e.g., 10 for 10%.'
         ),
         'mmags_min_completeness2': (
             ['Params_pmr_{mags}_project', '02_quality_gate', 'MAGs_min_completeness2'], 0, float,
@@ -4422,15 +4551,22 @@ PARAMS_HELP = {
         'contigs_depth_sample_threads': (
             ['Params_b_sample', '07_contigs_depth', 'threads'], 8, int,
             '07_contigs_depth: Threads.'),
+        'depth_method': (
+            ['Params_b_sample', '07_contigs_depth', 'method'], 'trimmed_mean', str,
+            '07_contigs_depth: CoverM contig depth method: trimmed_mean or mean.'),
         'depth_min_read_percent_identity': (
             ['Params_b_sample', '07_contigs_depth', 'min_read_percent_identity'], 95, float,
             '\b\n07_contigs_depth: Exclude reads by overall percent identity [0-100] for contig depth estimation\n'
-            'using jgi_summarize_bam_contig_depths --percentIdentity, e.g. 95 for 95%.\n'
+            'using CoverM --min-read-percent-identity, e.g. 95 for 95%.\n'
             'Reads with percent identity below this threshold are excluded from depth calculation.\n'
             'Higher values increase stringency, retaining only high-quality alignments.'),
+        'depth_min_read_aligned_length': (
+            ['Params_b_sample', '07_contigs_depth', 'min_read_aligned_length'], 45, int,
+            '\b\n07_contigs_depth: Minimum aligned bases for reads used in contig depth estimation using CoverM --min-read-aligned-length.\n'
+            'Reads with fewer aligned bases are excluded; 0 disables this filter.'),
         'depth_contig_end_exclusion': (
             ['Params_b_sample', '07_contigs_depth', 'contig_end_exclusion'], 75, int,
-            '\b\n07_contigs_depth: Exclude bases at the ends of contig sequences for depth estimation using jgi_summarize_bam_contig_depths --maxEdgeBases.\n'
+            '\b\n07_contigs_depth: Exclude bases at the ends of contig sequences for depth estimation using CoverM --contig-end-exclusion.\n'
             'Bases within this distance from either end of a contig are ignored when calculating depth,\n'
             'preventing edge effects from partial alignments.'),
         'depth_min_contig_length': (
@@ -4440,6 +4576,17 @@ PARAMS_HELP = {
         'contigs_prodigal_extra_args': (
             ['Params_b_sample', '07_contigs_depth', 'extra_args'], '', str,
             '07_contigs_depth: Extra arguments forwarded to prodigal for contig gene prediction (e.g., "-m -n").'),
+        'gene_depth_source': (
+            ['Params_b_sample', '09_gene_depth', 'gene_depth_source'], 'contig', str,
+            '09_gene_depth: Gene depth source: "orf" computes per-ORF depth from the mapping BAM '
+            'and ORF coordinates; "contig" inherits the parent contig depth.'
+            ),
+        'orf_min_read_percent_identity': (
+            ['Params_b_sample', '09_gene_depth', 'min_read_percent_identity'], 95, float,
+            '09_gene_depth: Minimum overall percent identity [0-100] for reads used in ORF depth estimation; 0 disables this filter.'),
+        'orf_min_read_aligned_length': (
+            ['Params_b_sample', '09_gene_depth', 'min_read_aligned_length'], 45, int,
+            '09_gene_depth: Minimum aligned bases for reads used in ORF depth estimation; 0 disables this filter.'),
         'raw_stats_project_threads': (
             ['Params_b_project', '01_cat_raw_stats', 'threads'], 4, int,
             '01_cat_raw_stats: Threads.'),
@@ -4696,30 +4843,40 @@ PARAMS_HELP = {
         'metawrap_refinement_extra_args': (
             ['Params_b_sample', '06_metawrap_bin_refinement', 'extra_args'], '', str,
             '06_metawrap_bin_refinement: Extra arguments forwarded to metaWRAP bin_refinement (e.g., "--remove-ambiguous").'),
+        'bin_quality_method': (
+            ['Params_b_sample', '06_bin_checkm', 'quality_method'], 'checkm2', str,
+            '06_bin_checkm: MAG quality assessment method, one of [checkm2/checkm_checkm2].'),
         'bin_checkm_threads': (
             ['Params_b_sample', '06_bin_checkm', 'threads'], 8, int,
-            '06_bin_checkm or 06_metawrap_bin_refinement: Threads.'),
+            '06_bin_checkm or 06_bin_checkm2, and 06_metawrap_bin_refinement: Shared threads.'),
         'bin_min_completeness': (
             ['Params_b_sample', '06_bin_checkm', 'min_completeness'], 50, float,
-            '06_bin_checkm or 06_metawrap_bin_refinement: Minimum completeness (%) bin filtering, e.g. 50 for 50%.'),
+            '06_bin_checkm or 06_bin_checkm2, and 06_metawrap_bin_refinement: Minimum completeness (%) bin filtering, e.g. 50 for 50%.'),
         'bin_max_contamination': (
             ['Params_b_sample', '06_bin_checkm', 'max_contamination'], 10, float,
-            '06_bin_checkm or 06_metawrap_bin_refinement: Maximum contamination (%) bin filtering, e.g. 10 for 10%.'),
+            '06_bin_checkm or 06_bin_checkm2, and 06_metawrap_bin_refinement: Maximum contamination (%) bin filtering, e.g. 10 for 10%.'),
         'bin_min_quality_score': (
             ['Params_b_sample', '06_bin_checkm', 'min_quality_score'], 50, float,
-            '06_bin_checkm: Minimum quality score for bin filtering (GTDB-like), QS = completeness - 5*contamination, e.g. 50 for QS>=50.'),
+            '06_bin_checkm or 06_bin_checkm2: Minimum quality score for bin filtering (GTDB-like), QS = completeness - 5*contamination, e.g. 50 for QS>=50.'),
         'contigs_depth_sample_threads': (
             ['Params_b_sample', '07_contigs_depth', 'threads'], 8, int,
             '07_contigs_depth: Threads.'),
+        'depth_method': (
+            ['Params_b_sample', '07_contigs_depth', 'method'], 'trimmed_mean', str,
+            '07_contigs_depth: CoverM contig depth method: trimmed_mean or mean.'),
         'depth_min_read_percent_identity': (
             ['Params_b_sample', '07_contigs_depth', 'min_read_percent_identity'], 95, float,
             '\b\n07_contigs_depth: Exclude reads by overall percent identity [0-100] for contig depth estimation\n'
-            'using jgi_summarize_bam_contig_depths --percentIdentity, e.g. 95 for 95%.\n'
+            'using CoverM --min-read-percent-identity, e.g. 95 for 95%.\n'
             'Reads with percent identity below this threshold are excluded from depth calculation.\n'
             'Higher values increase stringency, retaining only high-quality alignments.'),
+        'depth_min_read_aligned_length': (
+            ['Params_b_sample', '07_contigs_depth', 'min_read_aligned_length'], 45, int,
+            '\b\n07_contigs_depth: Minimum aligned bases for reads used in contig depth estimation using CoverM --min-read-aligned-length.\n'
+            'Reads with fewer aligned bases are excluded; 0 disables this filter.'),
         'depth_contig_end_exclusion': (
             ['Params_b_sample', '07_contigs_depth', 'contig_end_exclusion'], 75, int,
-            '\b\n07_contigs_depth: Exclude bases at the ends of contig sequences for depth estimation using jgi_summarize_bam_contig_depths --maxEdgeBases.\n'
+            '\b\n07_contigs_depth: Exclude bases at the ends of contig sequences for depth estimation using CoverM --contig-end-exclusion.\n'
             'Bases within this distance from either end of a contig are ignored when calculating depth,\n'
             'preventing edge effects from partial alignments.'),
         'depth_min_contig_length': (
@@ -4735,6 +4892,17 @@ PARAMS_HELP = {
         'bin_prodigal_extra_args': (
             ['Params_b_sample', '08_bin_prodigal', 'extra_args'], '', str,
             '08_bin_prodigal: Extra arguments forwarded to prodigal for MAG gene prediction (e.g., "-m -n").'),
+        'gene_depth_source': (
+            ['Params_b_sample', '09_gene_depth', 'gene_depth_source'], 'contig', str,
+            '09_gene_depth: Gene depth source: "orf" computes per-ORF depth from the mapping BAM '
+            'and ORF coordinates; "contig" inherits the parent contig depth.'
+            ),
+        'orf_min_read_percent_identity': (
+            ['Params_b_sample', '09_gene_depth', 'min_read_percent_identity'], 95, float,
+            '09_gene_depth: Minimum overall percent identity [0-100] for reads used in ORF depth estimation; 0 disables this filter.'),
+        'orf_min_read_aligned_length': (
+            ['Params_b_sample', '09_gene_depth', 'min_read_aligned_length'], 45, int,
+            '09_gene_depth: Minimum aligned bases for reads used in ORF depth estimation; 0 disables this filter.'),
         'raw_stats_project_threads': (
             ['Params_b_project', '01_cat_raw_stats', 'threads'], 4, int,
             '01_cat_raw_stats: Threads.'),
@@ -4860,12 +5028,6 @@ PARAMS_HELP = {
         'virus_coverm_sample_extra_args': (
             ['Params_v_sample', '09_coverm_eachsample_vMAGs', 'extra_args'], '', str,
             '09_coverm_eachsample_vMAGs: Extra arguments forwarded to coverm genome (e.g., "--quiet").'),
-        'mmags_checkm2_threads': (
-            ['Params_m_sample', '01_checkm2', 'threads'], 8, int,
-            '01_checkm2: Threads.'),
-        'mmags_checkm2_extra_args': (
-            ['Params_m_sample', '01_checkm2', 'extra_args'], '', str,
-            '01_checkm2: Extra arguments forwarded to checkm2 predict (e.g., "--remove_intermediates").'),
         'mmags_taxonomy_classify_method': (
             ['Params_m_sample', '02_taxonomy', 'MAGs_taxonomy_classify_method'], 'gtdbtk', str,
             '02_taxonomy: mMAGs taxonomy classifier, should be one of the [gtdbtk/BAT].'
@@ -5125,11 +5287,11 @@ PARAMS_HELP = {
             '04_function_emapper: Extra arguments forwarded to eggNOG-mapper (e.g., "--pident 30").'),
         'merge_mmags_min_completeness1': (
             ['Params_vmcr_sample', '05_merge_tax_fun_depth', 'MAGs_min_completeness1'], 50, float,
-            '02_quality_gate: Minimum completeness threshold (%) for CheckM1-based mMAG quality filtering [0-100], e.g., 50 for 50%.'
+            '02_quality_gate: Minimum completeness threshold (%) for CheckM1-based mMAG quality filtering (checkm_checkm2 mode only) [0-100], e.g., 50 for 50%.'
         ),
         'merge_mmags_max_contamination1': (
             ['Params_vmcr_sample', '05_merge_tax_fun_depth', 'MAGs_max_contamination1'], 1, float,
-            '02_quality_gate: Maximum contamination threshold (%) for CheckM1-based mMAG quality filtering [0-100], e.g., 5 for 5%.'
+            '02_quality_gate: Maximum contamination threshold (%) for CheckM1-based mMAG quality filtering (checkm_checkm2 mode only) [0-100], e.g., 5 for 5%.'
         ),
         'merge_mmags_min_completeness2': (
             ['Params_vmcr_sample', '05_merge_tax_fun_depth', 'MAGs_min_completeness2'], 50, float,
@@ -5358,15 +5520,22 @@ PARAMS_HELP = {
         'contigs_depth_sample_threads': (
             ['Params_b_sample', '07_contigs_depth', 'threads'], 8, int,
             '07_contigs_depth: Threads.'),
+        'depth_method': (
+            ['Params_b_sample', '07_contigs_depth', 'method'], 'trimmed_mean', str,
+            '07_contigs_depth: CoverM contig depth method: trimmed_mean or mean.'),
         'depth_min_read_percent_identity': (
             ['Params_b_sample', '07_contigs_depth', 'min_read_percent_identity'], 95, float,
             '\b\n07_contigs_depth: Exclude reads by overall percent identity [0-100] for contig depth estimation\n'
-            'using jgi_summarize_bam_contig_depths --percentIdentity, e.g. 95 for 95%.\n'
+            'using CoverM --min-read-percent-identity, e.g. 95 for 95%.\n'
             'Reads with percent identity below this threshold are excluded from depth calculation.\n'
             'Higher values increase stringency, retaining only high-quality alignments.'),
+        'depth_min_read_aligned_length': (
+            ['Params_b_sample', '07_contigs_depth', 'min_read_aligned_length'], 45, int,
+            '\b\n07_contigs_depth: Minimum aligned bases for reads used in contig depth estimation using CoverM --min-read-aligned-length.\n'
+            'Reads with fewer aligned bases are excluded; 0 disables this filter.'),
         'depth_contig_end_exclusion': (
             ['Params_b_sample', '07_contigs_depth', 'contig_end_exclusion'], 75, int,
-            '\b\n07_contigs_depth: Exclude bases at the ends of contig sequences for depth estimation using jgi_summarize_bam_contig_depths --maxEdgeBases.\n'
+            '\b\n07_contigs_depth: Exclude bases at the ends of contig sequences for depth estimation using CoverM --contig-end-exclusion.\n'
             'Bases within this distance from either end of a contig are ignored when calculating depth,\n'
             'preventing edge effects from partial alignments.'),
         'depth_min_contig_length': (
@@ -5376,6 +5545,17 @@ PARAMS_HELP = {
         'contigs_prodigal_extra_args': (
             ['Params_b_sample', '07_contigs_depth', 'extra_args'], '', str,
             '07_contigs_depth: Extra arguments forwarded to prodigal for contig gene prediction (e.g., "-m -n").'),
+        'gene_depth_source': (
+            ['Params_b_sample', '09_gene_depth', 'gene_depth_source'], 'contig', str,
+            '09_gene_depth: Gene depth source: "orf" computes per-ORF depth from the mapping BAM '
+            'and ORF coordinates; "contig" inherits the parent contig depth.'
+            ),
+        'orf_min_read_percent_identity': (
+            ['Params_b_sample', '09_gene_depth', 'min_read_percent_identity'], 95, float,
+            '09_gene_depth: Minimum overall percent identity [0-100] for reads used in ORF depth estimation; 0 disables this filter.'),
+        'orf_min_read_aligned_length': (
+            ['Params_b_sample', '09_gene_depth', 'min_read_aligned_length'], 45, int,
+            '09_gene_depth: Minimum aligned bases for reads used in ORF depth estimation; 0 disables this filter.'),
         'raw_stats_project_threads': (
             ['Params_b_project', '01_cat_raw_stats', 'threads'], 4, int,
             '01_cat_raw_stats: Threads.'),
@@ -5780,15 +5960,22 @@ PARAMS_HELP = {
         'contigs_depth_sample_threads': (
             ['Params_b_sample', '07_contigs_depth', 'threads'], 8, int,
             '07_contigs_depth: Threads.'),
+        'depth_method': (
+            ['Params_b_sample', '07_contigs_depth', 'method'], 'trimmed_mean', str,
+            '07_contigs_depth: CoverM contig depth method: trimmed_mean or mean.'),
         'depth_min_read_percent_identity': (
             ['Params_b_sample', '07_contigs_depth', 'min_read_percent_identity'], 95, float,
             '\b\n07_contigs_depth: Exclude reads by overall percent identity [0-100] for contig depth estimation\n'
-            'using jgi_summarize_bam_contig_depths --percentIdentity, e.g. 95 for 95%.\n'
+            'using CoverM --min-read-percent-identity, e.g. 95 for 95%.\n'
             'Reads with percent identity below this threshold are excluded from depth calculation.\n'
             'Higher values increase stringency, retaining only high-quality alignments.'),
+        'depth_min_read_aligned_length': (
+            ['Params_b_sample', '07_contigs_depth', 'min_read_aligned_length'], 45, int,
+            '\b\n07_contigs_depth: Minimum aligned bases for reads used in contig depth estimation using CoverM --min-read-aligned-length.\n'
+            'Reads with fewer aligned bases are excluded; 0 disables this filter.'),
         'depth_contig_end_exclusion': (
             ['Params_b_sample', '07_contigs_depth', 'contig_end_exclusion'], 75, int,
-            '\b\n07_contigs_depth: Exclude bases at the ends of contig sequences for depth estimation using jgi_summarize_bam_contig_depths --maxEdgeBases.\n'
+            '\b\n07_contigs_depth: Exclude bases at the ends of contig sequences for depth estimation using CoverM --contig-end-exclusion.\n'
             'Bases within this distance from either end of a contig are ignored when calculating depth,\n'
             'preventing edge effects from partial alignments.'),
         'depth_min_contig_length': (
@@ -5798,6 +5985,17 @@ PARAMS_HELP = {
         'contigs_prodigal_extra_args': (
             ['Params_b_sample', '07_contigs_depth', 'extra_args'], '', str,
             '07_contigs_depth: Extra arguments forwarded to prodigal for contig gene prediction (e.g., "-m -n").'),
+        'gene_depth_source': (
+            ['Params_b_sample', '09_gene_depth', 'gene_depth_source'], 'contig', str,
+            '09_gene_depth: Gene depth source: "orf" computes per-ORF depth from the mapping BAM '
+            'and ORF coordinates; "contig" inherits the parent contig depth.'
+            ),
+        'orf_min_read_percent_identity': (
+            ['Params_b_sample', '09_gene_depth', 'min_read_percent_identity'], 95, float,
+            '09_gene_depth: Minimum overall percent identity [0-100] for reads used in ORF depth estimation; 0 disables this filter.'),
+        'orf_min_read_aligned_length': (
+            ['Params_b_sample', '09_gene_depth', 'min_read_aligned_length'], 45, int,
+            '09_gene_depth: Minimum aligned bases for reads used in ORF depth estimation; 0 disables this filter.'),
         'raw_stats_project_threads': (
             ['Params_b_project', '01_cat_raw_stats', 'threads'], 4, int,
             '01_cat_raw_stats: Threads.'),
@@ -6304,30 +6502,40 @@ PARAMS_HELP = {
         'metawrap_refinement_extra_args': (
             ['Params_b_sample', '06_metawrap_bin_refinement', 'extra_args'], '', str,
             '06_metawrap_bin_refinement: Extra arguments forwarded to metaWRAP bin_refinement (e.g., "--remove-ambiguous").'),
+        'bin_quality_method': (
+            ['Params_b_sample', '06_bin_checkm', 'quality_method'], 'checkm2', str,
+            '06_bin_checkm: MAG quality assessment method, one of [checkm2/checkm_checkm2].'),
         'bin_checkm_threads': (
             ['Params_b_sample', '06_bin_checkm', 'threads'], 8, int,
-            '06_bin_checkm or 06_metawrap_bin_refinement: Threads.'),
+            '06_bin_checkm or 06_bin_checkm2, and 06_metawrap_bin_refinement: Shared threads.'),
         'bin_min_completeness': (
             ['Params_b_sample', '06_bin_checkm', 'min_completeness'], 50, float,
-            '06_bin_checkm or 06_metawrap_bin_refinement: Minimum completeness (%) bin filtering, e.g. 50 for 50%.'),
+            '06_bin_checkm or 06_bin_checkm2, and 06_metawrap_bin_refinement: Minimum completeness (%) bin filtering, e.g. 50 for 50%.'),
         'bin_max_contamination': (
             ['Params_b_sample', '06_bin_checkm', 'max_contamination'], 10, float,
-            '06_bin_checkm or 06_metawrap_bin_refinement: Maximum contamination (%) bin filtering, e.g. 10 for 10%.'),
+            '06_bin_checkm or 06_bin_checkm2, and 06_metawrap_bin_refinement: Maximum contamination (%) bin filtering, e.g. 10 for 10%.'),
         'bin_min_quality_score': (
             ['Params_b_sample', '06_bin_checkm', 'min_quality_score'], 50, float,
-            '06_bin_checkm: Minimum quality score for bin filtering (GTDB-like), QS = completeness - 5*contamination, e.g. 50 for QS>=50.'),
+            '06_bin_checkm or 06_bin_checkm2: Minimum quality score for bin filtering (GTDB-like), QS = completeness - 5*contamination, e.g. 50 for QS>=50.'),
         'contigs_depth_sample_threads': (
             ['Params_b_sample', '07_contigs_depth', 'threads'], 8, int,
             '07_contigs_depth: Threads.'),
+        'depth_method': (
+            ['Params_b_sample', '07_contigs_depth', 'method'], 'trimmed_mean', str,
+            '07_contigs_depth: CoverM contig depth method: trimmed_mean or mean.'),
         'depth_min_read_percent_identity': (
             ['Params_b_sample', '07_contigs_depth', 'min_read_percent_identity'], 95, float,
             '\b\n07_contigs_depth: Exclude reads by overall percent identity [0-100] for contig depth estimation\n'
-            'using jgi_summarize_bam_contig_depths --percentIdentity, e.g. 95 for 95%.\n'
+            'using CoverM --min-read-percent-identity, e.g. 95 for 95%.\n'
             'Reads with percent identity below this threshold are excluded from depth calculation.\n'
             'Higher values increase stringency, retaining only high-quality alignments.'),
+        'depth_min_read_aligned_length': (
+            ['Params_b_sample', '07_contigs_depth', 'min_read_aligned_length'], 45, int,
+            '\b\n07_contigs_depth: Minimum aligned bases for reads used in contig depth estimation using CoverM --min-read-aligned-length.\n'
+            'Reads with fewer aligned bases are excluded; 0 disables this filter.'),
         'depth_contig_end_exclusion': (
             ['Params_b_sample', '07_contigs_depth', 'contig_end_exclusion'], 75, int,
-            '\b\n07_contigs_depth: Exclude bases at the ends of contig sequences for depth estimation using jgi_summarize_bam_contig_depths --maxEdgeBases.\n'
+            '\b\n07_contigs_depth: Exclude bases at the ends of contig sequences for depth estimation using CoverM --contig-end-exclusion.\n'
             'Bases within this distance from either end of a contig are ignored when calculating depth,\n'
             'preventing edge effects from partial alignments.'),
         'depth_min_contig_length': (
@@ -6343,6 +6551,17 @@ PARAMS_HELP = {
         'bin_prodigal_extra_args': (
             ['Params_b_sample', '08_bin_prodigal', 'extra_args'], '', str,
             '08_bin_prodigal: Extra arguments forwarded to prodigal for MAG gene prediction (e.g., "-m -n").'),
+        'gene_depth_source': (
+            ['Params_b_sample', '09_gene_depth', 'gene_depth_source'], 'contig', str,
+            '09_gene_depth: Gene depth source: "orf" computes per-ORF depth from the mapping BAM '
+            'and ORF coordinates; "contig" inherits the parent contig depth.'
+            ),
+        'orf_min_read_percent_identity': (
+            ['Params_b_sample', '09_gene_depth', 'min_read_percent_identity'], 95, float,
+            '09_gene_depth: Minimum overall percent identity [0-100] for reads used in ORF depth estimation; 0 disables this filter.'),
+        'orf_min_read_aligned_length': (
+            ['Params_b_sample', '09_gene_depth', 'min_read_aligned_length'], 45, int,
+            '09_gene_depth: Minimum aligned bases for reads used in ORF depth estimation; 0 disables this filter.'),
         'raw_stats_project_threads': (
             ['Params_b_project', '01_cat_raw_stats', 'threads'], 4, int,
             '01_cat_raw_stats: Threads.'),
@@ -6495,12 +6714,6 @@ PARAMS_HELP = {
         'virus_iphop_threads_project': (
             ['Params_v_project', '07_iPHoP', 'threads'], 60, int,
             '07_iPHoP: Threads.'),
-        'mmags_checkm2_threads': (
-            ['Params_m_sample', '01_checkm2', 'threads'], 8, int,
-            '01_checkm2: Threads.'),
-        'mmags_checkm2_extra_args': (
-            ['Params_m_sample', '01_checkm2', 'extra_args'], '', str,
-            '01_checkm2: Extra arguments forwarded to checkm2 predict (e.g., "--remove_intermediates").'),
         'mmags_taxonomy_classify_method': (
             ['Params_m_sample', '02_taxonomy', 'MAGs_taxonomy_classify_method'], 'gtdbtk', str,
             '02_taxonomy: mMAGs taxonomy classifier, should be one of the [gtdbtk/BAT].'
@@ -6648,11 +6861,11 @@ PARAMS_HELP = {
             '01_drep_project_95: Extra arguments forwarded to dRep dereplicate (e.g., "--completeness_weight 1 --contamination_weight 5").'),
         'merge_mmags_min_completeness1': (
             ['Params_vm_sample', '05_merge_tax_fun_depth', 'MAGs_min_completeness1'], 50, float,
-            '02_quality_gate: Minimum completeness threshold (%) for CheckM1-based mMAG quality filtering [0-100], e.g., 50 for 50%.'
+            '02_quality_gate: Minimum completeness threshold (%) for CheckM1-based mMAG quality filtering (checkm_checkm2 mode only) [0-100], e.g., 50 for 50%.'
         ),
         'merge_mmags_max_contamination1': (
             ['Params_vm_sample', '05_merge_tax_fun_depth', 'MAGs_max_contamination1'], 1, float,
-            '02_quality_gate: Maximum contamination threshold (%) for CheckM1-based mMAG quality filtering [0-100], e.g., 5 for 5%.'
+            '02_quality_gate: Maximum contamination threshold (%) for CheckM1-based mMAG quality filtering (checkm_checkm2 mode only) [0-100], e.g., 5 for 5%.'
         ),
         'merge_mmags_min_completeness2': (
             ['Params_vm_sample', '05_merge_tax_fun_depth', 'MAGs_min_completeness2'], 50, float,
@@ -6906,30 +7119,40 @@ PARAMS_HELP = {
         'metawrap_refinement_extra_args': (
             ['Params_b_sample', '06_metawrap_bin_refinement', 'extra_args'], '', str,
             '06_metawrap_bin_refinement: Extra arguments forwarded to metaWRAP bin_refinement (e.g., "--remove-ambiguous").'),
+        'bin_quality_method': (
+            ['Params_b_sample', '06_bin_checkm', 'quality_method'], 'checkm2', str,
+            '06_bin_checkm: MAG quality assessment method, one of [checkm2/checkm_checkm2].'),
         'bin_checkm_threads': (
             ['Params_b_sample', '06_bin_checkm', 'threads'], 8, int,
-            '06_bin_checkm or 06_metawrap_bin_refinement: Threads.'),
+            '06_bin_checkm or 06_bin_checkm2, and 06_metawrap_bin_refinement: Shared threads.'),
         'bin_min_completeness': (
             ['Params_b_sample', '06_bin_checkm', 'min_completeness'], 50, float,
-            '06_bin_checkm or 06_metawrap_bin_refinement: Minimum completeness (%) bin filtering, e.g. 50 for 50%.'),
+            '06_bin_checkm or 06_bin_checkm2, and 06_metawrap_bin_refinement: Minimum completeness (%) bin filtering, e.g. 50 for 50%.'),
         'bin_max_contamination': (
             ['Params_b_sample', '06_bin_checkm', 'max_contamination'], 10, float,
-            '06_bin_checkm or 06_metawrap_bin_refinement: Maximum contamination (%) bin filtering, e.g. 10 for 10%.'),
+            '06_bin_checkm or 06_bin_checkm2, and 06_metawrap_bin_refinement: Maximum contamination (%) bin filtering, e.g. 10 for 10%.'),
         'bin_min_quality_score': (
             ['Params_b_sample', '06_bin_checkm', 'min_quality_score'], 50, float,
-            '06_bin_checkm: Minimum quality score for bin filtering (GTDB-like), QS = completeness - 5*contamination, e.g. 50 for QS>=50.'),
+            '06_bin_checkm or 06_bin_checkm2: Minimum quality score for bin filtering (GTDB-like), QS = completeness - 5*contamination, e.g. 50 for QS>=50.'),
         'contigs_depth_sample_threads': (
             ['Params_b_sample', '07_contigs_depth', 'threads'], 8, int,
             '07_contigs_depth: Threads.'),
+        'depth_method': (
+            ['Params_b_sample', '07_contigs_depth', 'method'], 'trimmed_mean', str,
+            '07_contigs_depth: CoverM contig depth method: trimmed_mean or mean.'),
         'depth_min_read_percent_identity': (
             ['Params_b_sample', '07_contigs_depth', 'min_read_percent_identity'], 95, float,
             '\b\n07_contigs_depth: Exclude reads by overall percent identity [0-100] for contig depth estimation\n'
-            'using jgi_summarize_bam_contig_depths --percentIdentity, e.g. 95 for 95%.\n'
+            'using CoverM --min-read-percent-identity, e.g. 95 for 95%.\n'
             'Reads with percent identity below this threshold are excluded from depth calculation.\n'
             'Higher values increase stringency, retaining only high-quality alignments.'),
+        'depth_min_read_aligned_length': (
+            ['Params_b_sample', '07_contigs_depth', 'min_read_aligned_length'], 45, int,
+            '\b\n07_contigs_depth: Minimum aligned bases for reads used in contig depth estimation using CoverM --min-read-aligned-length.\n'
+            'Reads with fewer aligned bases are excluded; 0 disables this filter.'),
         'depth_contig_end_exclusion': (
             ['Params_b_sample', '07_contigs_depth', 'contig_end_exclusion'], 75, int,
-            '\b\n07_contigs_depth: Exclude bases at the ends of contig sequences for depth estimation using jgi_summarize_bam_contig_depths --maxEdgeBases.\n'
+            '\b\n07_contigs_depth: Exclude bases at the ends of contig sequences for depth estimation using CoverM --contig-end-exclusion.\n'
             'Bases within this distance from either end of a contig are ignored when calculating depth,\n'
             'preventing edge effects from partial alignments.'),
         'depth_min_contig_length': (
@@ -6945,6 +7168,17 @@ PARAMS_HELP = {
         'bin_prodigal_extra_args': (
             ['Params_b_sample', '08_bin_prodigal', 'extra_args'], '', str,
             '08_bin_prodigal: Extra arguments forwarded to prodigal for MAG gene prediction (e.g., "-m -n").'),
+        'gene_depth_source': (
+            ['Params_b_sample', '09_gene_depth', 'gene_depth_source'], 'contig', str,
+            '09_gene_depth: Gene depth source: "orf" computes per-ORF depth from the mapping BAM '
+            'and ORF coordinates; "contig" inherits the parent contig depth.'
+            ),
+        'orf_min_read_percent_identity': (
+            ['Params_b_sample', '09_gene_depth', 'min_read_percent_identity'], 95, float,
+            '09_gene_depth: Minimum overall percent identity [0-100] for reads used in ORF depth estimation; 0 disables this filter.'),
+        'orf_min_read_aligned_length': (
+            ['Params_b_sample', '09_gene_depth', 'min_read_aligned_length'], 45, int,
+            '09_gene_depth: Minimum aligned bases for reads used in ORF depth estimation; 0 disables this filter.'),
         'raw_stats_project_threads': (
             ['Params_b_project', '01_cat_raw_stats', 'threads'], 4, int,
             '01_cat_raw_stats: Threads.'),
@@ -7070,12 +7304,6 @@ PARAMS_HELP = {
         'virus_coverm_sample_extra_args': (
             ['Params_v_sample', '09_coverm_eachsample_vMAGs', 'extra_args'], '', str,
             '09_coverm_eachsample_vMAGs: Extra arguments forwarded to coverm genome (e.g., "--quiet").'),
-        'mmags_checkm2_threads': (
-            ['Params_m_sample', '01_checkm2', 'threads'], 8, int,
-            '01_checkm2: Threads.'),
-        'mmags_checkm2_extra_args': (
-            ['Params_m_sample', '01_checkm2', 'extra_args'], '', str,
-            '01_checkm2: Extra arguments forwarded to checkm2 predict (e.g., "--remove_intermediates").'),
         'mmags_taxonomy_classify_method': (
             ['Params_m_sample', '02_taxonomy', 'MAGs_taxonomy_classify_method'], 'gtdbtk', str,
             '02_taxonomy: mMAGs taxonomy classifier, should be one of the [gtdbtk/BAT].'
@@ -7258,11 +7486,11 @@ PARAMS_HELP = {
             '02_function_kraken2: Extra arguments forwarded to kraken2 (e.g., "--memory-mapping").'),
         'merge_mmags_min_completeness1': (
             ['Params_vmc_sample', '05_merge_tax_fun_depth', 'MAGs_min_completeness1'], 50, float,
-            '02_quality_gate: Minimum completeness threshold (%) for CheckM1-based mMAG quality filtering [0-100], e.g., 50 for 50%.'
+            '02_quality_gate: Minimum completeness threshold (%) for CheckM1-based mMAG quality filtering (checkm_checkm2 mode only) [0-100], e.g., 50 for 50%.'
         ),
         'merge_mmags_max_contamination1': (
             ['Params_vmc_sample', '05_merge_tax_fun_depth', 'MAGs_max_contamination1'], 1, float,
-            '02_quality_gate: Maximum contamination threshold (%) for CheckM1-based mMAG quality filtering [0-100], e.g., 5 for 5%.'
+            '02_quality_gate: Maximum contamination threshold (%) for CheckM1-based mMAG quality filtering (checkm_checkm2 mode only) [0-100], e.g., 5 for 5%.'
         ),
         'merge_mmags_min_completeness2': (
             ['Params_vmc_sample', '05_merge_tax_fun_depth', 'MAGs_min_completeness2'], 50, float,
@@ -7565,6 +7793,7 @@ def exec_workflow_with_existing_config(mode, config_f, jobs, verbose, silent,
             logging.info(f"Setting config kraken2_taxonomy_jobs to {int(_ktj)!r} (from CLI --kraken2-taxonomy-jobs)")
 
     # Enforce parameter compatibility after applying CLI overrides.
+    _validate_bin_quality_method(config)
     if mode == 'pmr':
         if _migrate_pmr_quality_gate(config, _mags):
             overridden = True
@@ -7659,7 +7888,14 @@ def add_mode_options(mode):
                     help_txt += ('\nWith a reduced kraken2 database (e.g. kraken2_16GB), generated '
                                  'configs default this to 0; the default shown applies to the full '
                                  'database (kraken2_raw).')
-                if typ == bool:
+                if opt_name == 'gene_depth_source':
+                    f = click.option(
+                        '--gene-depth-source',
+                        type=typ,
+                        default=None,
+                        help=f'{help_txt} Using one of [orf/contig] (default: "orf" for paired-rna/single-rna and "contig" for other read types)'
+                    )(f)
+                elif typ == bool:
                     f = click.option(
                         f'--{opt_name.replace("_", "-")}',
                         is_flag=True,

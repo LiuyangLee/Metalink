@@ -1,4 +1,12 @@
 #!/usr/bin/env bash
+# SPDX-FileCopyrightText: 2018 Gherman Uritskiy
+# SPDX-License-Identifier: MIT
+# Based on MetaWRAP: https://github.com/bxlab/metaWRAP
+# Metalink modifications (2026):
+# - Added CheckM2-only and combined CheckM/CheckM2 quality workflows and reports.
+# - Added unbinned/empty-bin filtering, single-bin-set handling, and robust cleanup.
+# - Replaced global MetaWRAP configuration with local helper-script paths.
+set -o pipefail
 
 ##############################################################################################################################################################
 #
@@ -11,8 +19,8 @@
 
 ##############################################################################################################################################################
 #
-# Metalink modified this script to avoid redundant CheckM runs.
-# It reuses existing CheckM output (Chdb.tsv) to generate the genomeInfo.csv required by dRep.
+# Metalink supports CheckM2-only refinement or the legacy combined CheckM/CheckM2 workflow.
+# Final quality reports are reused to generate the genome information required by dRep.
 #
 # comm "Generating final CheckM QA table for binsO"
 # checkm qa --tab_table binsO.checkm/lineage.ms binsO.checkm -f binsO.Chdb.tsv -t $threads -o 2
@@ -41,11 +49,13 @@ help_message () {
 	echo "	-C STR		another folder with metagenomic bins"
 	echo ""
 	echo "	--skip-refinement	dont use binning_refiner to come up with refined bins based on combinations of binner outputs"
-	echo "	--skip-checkm		dont run CheckM to assess bins"
 	echo "	--skip-consolidation	choose the best version of each bin from all bin refinement iteration"
 	echo "	--keep-ambiguous	for contigs that end up in more than one bin, keep them in all bins (default: keeps them only in the best bin)"
 	echo "	--remove-ambiguous	for contigs that end up in more than one bin, remove them in all bins (default: keeps them only in the best bin)"
 	echo "	--quick			adds --reduced_tree option to checkm, reducing runtime, especially with low memory"
+	echo "	--quality-method STR	checkm2 or checkm_checkm2 (default: checkm2)"
+	echo "	--checkm2-env STR	conda environment containing checkm2"
+	echo "	--checkm2-db STR	path to the CheckM2 DIAMOND database"
 	echo "";}
 
 comm () { ${SOFT}/print_comment.py "$1" "-"; }
@@ -63,6 +73,36 @@ run_checkm () {
         comm "Finalizing CheckM stats and plots..."
         ${SOFT}/summarize_checkm.py ${1}.checkm/storage/bin_stats_ext.tsv | (read -r; printf "%s\n" "$REPLY"; sort -rn -k2) > ${1}.stats
 	if [[ $? -ne 0 ]]; then error "Cannot make checkm summary file. Exiting."; fi
+}
+
+run_checkm2 () {
+	if [[ -d ${1}.checkm2 ]]; then rm -r ${1}.checkm2; fi
+	comm "Running CheckM2 on $1 bins"
+	conda run -n "$checkm2_env" checkm2 predict --input "$1" --output-directory "${1}.checkm2" \
+		--threads "$checkm2_threads" --database_path "$checkm2_db" -x fa --force
+	if [[ $? -ne 0 ]] || [[ ! -s ${1}.checkm2/quality_report.tsv ]]; then
+		error "Something went wrong with running CheckM2. Exiting..."
+	fi
+	cp ${1}.checkm2/quality_report.tsv ${1}.quality_report.tsv
+	if [[ $# -eq 1 ]]; then
+		python ${SOFT}/summarize_checkm2.py ${1}.quality_report.tsv | (read -r; printf "%s\n" "$REPLY"; sort) > ${1}.stats
+	else
+		python ${SOFT}/summarize_checkm2.py ${1}.quality_report.tsv "$2" "$3" | (read -r; printf "%s\n" "$REPLY"; sort -rn -k2) > ${1}.stats
+	fi
+	if [[ $? -ne 0 ]]; then error "Cannot make CheckM2 summary file. Exiting."; fi
+	rm -r ${1}.checkm2
+}
+
+run_checkm2_report () {
+	if [[ -d ${1}.checkm2 ]]; then rm -r ${1}.checkm2; fi
+	comm "Running CheckM2 on final $1 bins"
+	conda run -n "$checkm2_env" checkm2 predict --input "$1" --output-directory "${1}.checkm2" \
+		--threads "$checkm2_threads" --database_path "$checkm2_db" -x fa --force
+	if [[ $? -ne 0 ]] || [[ ! -s ${1}.checkm2/quality_report.tsv ]]; then
+		error "Something went wrong with running CheckM2. Exiting..."
+	fi
+	cp ${1}.checkm2/quality_report.tsv ${1}.quality_report.tsv
+	rm -r ${1}.checkm2
 }
 
 # makes checkm plot on a folder of bins if run_checkm has already been run
@@ -88,9 +128,10 @@ threads=1; mem=40; out="false"; comp=70; cont=10; x=10; c=70;
 bins1=None; bins2=None; bins3=None
 # long options defaults
 run_checkm=true; refine=true; cherry_pick=true; dereplicate=partial; quick=false
+quality_method=checkm2; checkm2_env=metalink-checkm2-1.1.0; checkm2_db=""; checkm2_threads=8
 
 # load in params
-OPTS=`getopt -o ht:m:o:x:c:A:B:C: --long help,skip-checkm,skip-refinement,skip-consolidation,keep-ambiguous,remove-ambiguous,quick -- "$@"`
+OPTS=`getopt -o ht:m:o:x:c:A:B:C: --long help,skip-checkm,skip-refinement,skip-consolidation,keep-ambiguous,remove-ambiguous,quick,quality-method:,checkm2-env:,checkm2-db:,checkm2-threads: -- "$@"`
 # make sure the params are entered correctly
 if [ $? -ne 0 ]; then help_message; exit 1; fi
 
@@ -112,10 +153,24 @@ while true; do
 		--keep-ambiguous) dereplicate=false; shift 1;;
 		--remove-ambiguous) dereplicate=complete; shift 1;;
 		--quick) quick=true; shift 1;;
+			--quality-method) quality_method=$2; shift 2;;
+			--checkm2-env) checkm2_env=$2; shift 2;;
+			--checkm2-db) checkm2_db=$2; shift 2;;
+			--checkm2-threads) checkm2_threads=$2; shift 2;;
                 --) help_message; exit 1; shift; break ;;
                 *) break;;
         esac
 done
+
+if [[ "$quality_method" != "checkm2" ]] && [[ "$quality_method" != "checkm_checkm2" ]]; then
+	error "quality-method must be checkm2 or checkm_checkm2"
+fi
+if [[ -z "$checkm2_db" ]]; then
+	error "checkm2-db is required"
+fi
+if [ "$run_checkm" == "false" ]; then
+	error "--skip-checkm is incompatible with mandatory CheckM2 quality assessment"
+fi
 
 ########################################################################################################
 ########################           MAKING SURE EVERYTHING IS SET UP             ########################
@@ -335,7 +390,10 @@ if [ "$run_checkm" == "true" ] && [[ ! -s work_files/binsM.stats ]]; then
 	done
 	### modified by metalink ###
 	for bin_set in $(ls | grep -v tmp | grep -v stats | grep bins); do
-		comm "Running CheckM on $bin_set bins"
+		if [ "$quality_method" == "checkm2" ]; then
+				run_checkm2 $bin_set
+			else
+				comm "Running CheckM on $bin_set bins"
 		if [[ -d ${bin_set}.checkm ]]; then rm -r ${bin_set}.checkm; fi
 		if [[ ! -d ${bin_set}.tmp ]]; then mkdir ${bin_set}.tmp; fi
 		if [ "$quick" == "true" ]; then
@@ -349,6 +407,7 @@ if [ "$run_checkm" == "true" ] && [[ ! -s work_files/binsM.stats ]]; then
 		${SOFT}/summarize_checkm.py ${bin_set}.checkm/storage/bin_stats_ext.tsv $bin_set | (read -r; printf "%s\n" "$REPLY"; sort) > ${bin_set}.stats
 		if [[ $? -ne 0 ]]; then error "Cannot make checkm summary file. Exiting."; fi
 		rm -r ${bin_set}.checkm; rm -r ${bin_set}.tmp
+			fi
 
 		num=$(cat ${bin_set}.stats | awk -v c="$comp" -v x="$cont" '{if ($2>=c && $2<=100 && $3>=0 && $3<=x) print $1 }' | wc -l)
 		comm "There are $num 'good' bins found in $bin_set! (>${comp}% completion and <${cont}% contamination)"
@@ -370,7 +429,9 @@ if [ "$cherry_pick" == "true" ]; then
 	announcement "CONSOLIDATING ALL BIN SETS BY CHOOSING THE BEST VERSION OF EACH BIN"
 	if [[ $n_binnings -eq 1 ]]; then
 	        comm "There is only one original bin folder, so no refinement of bins possible. Moving on..."
-		best_bin_set=binsA
+		cp -r binsA binsO
+			cp binsA.stats binsO.stats
+			best_bin_set=binsO
 	elif [[ $n_binnings -eq 2 ]] || [[ $n_binnings -eq 3 ]]; then
 		comm "There are $n_binnings original bin folders, plus the refined bins."
 		rm -r binsM binsM.stats
@@ -406,7 +467,9 @@ elif [ "$cherry_pick" == "false" ]; then
 	comm "Skipping bin consolidation. Will try to pick the best binning folder without mixing bins from different sources."
 	if [ $run_checkm = false ]; then
 		comm "cannot decide on best bin set because CheckM was not run. Will assume its binsA (first bin set)"
-		best_bin_set=binsA
+		cp -r binsA binsO
+			cp binsA.stats binsO.stats
+			best_bin_set=binsO
 	elif [ $run_checkm = true ]; then
 		max=0
 		best_bin_set=none
@@ -437,7 +500,17 @@ announcement "FINALIZING THE REFINED BINS"
 
 
 if [ "$run_checkm" == "true" ] && [ $dereplicate != "false" ]; then
-	comm "Re-running CheckM on binsO bins"
+	if [[ -z "$(find binsO -maxdepth 1 -name '*.fa' -print -quit)" ]]; then
+		comm "No bins remain after consolidation; writing an empty CheckM2 quality report."
+		printf 'Name\tCompleteness\tContamination\tCompleteness_Model_Used\tTranslation_Table_Used\tCoding_Density\tContig_N50\tAverage_Gene_Length\tGenome_Size\tGC_Content\tTotal_Coding_Sequences\tTotal_Contigs\tMax_Contig_Length\tAdditional_Notes\n' > binsO.quality_report.tsv
+	elif [ "$quality_method" == "checkm2" ]; then
+		if [[ $n_binnings -eq 1 ]]; then
+			run_checkm2 binsO
+		else
+			run_checkm2 binsO manual binsM.stats
+		fi
+	else
+		comm "Re-running CheckM on binsO bins"
 	mkdir binsO.tmp
 
 	if [ "$quick" == "true" ]; then
@@ -453,9 +526,14 @@ if [ "$run_checkm" == "true" ] && [ $dereplicate != "false" ]; then
 
 	if [[ ! -s binsO.checkm/storage/bin_stats_ext.tsv ]]; then error "Something went wrong with running CheckM. Exiting..."; fi
 	rm -r binsO.tmp
-	${SOFT}/summarize_checkm.py binsO.checkm/storage/bin_stats_ext.tsv manual binsM.stats | (read -r; printf "%s\n" "$REPLY"; sort -rn -k2) > binsO.stats
+	if [[ $n_binnings -eq 1 ]]; then
+		${SOFT}/summarize_checkm.py binsO.checkm/storage/bin_stats_ext.tsv | (read -r; printf "%s\n" "$REPLY"; sort -rn -k2) > binsO.stats
+	else
+		${SOFT}/summarize_checkm.py binsO.checkm/storage/bin_stats_ext.tsv manual binsM.stats | (read -r; printf "%s\n" "$REPLY"; sort -rn -k2) > binsO.stats
+	fi
 	if [[ $? -ne 0 ]]; then error "Cannot make checkm summary file. Exiting."; fi
 	rm -r binsO.checkm
+	fi
 	num=$(cat binsO.stats | awk -v c="$comp" -v x="$cont" '{if ($2>=c && $2<=100 && $3>=0 && $3<=x) print $1 }' | wc -l)
 	comm "There are $num 'good' bins found in binsO.checkm! (>${comp}% completion and <${cont}% contamination)"
 
@@ -469,8 +547,18 @@ if [ "$run_checkm" == "true" ] && [ $dereplicate != "false" ]; then
 	mv binsO.stats.tmp binsO.stats
 	n=$(cat binsO.stats | grep -v comp | wc -l)
 	comm "Re-evaluating bin quality after contig de-replication is complete! There are still $n high quality bins."
+	if [ "$quality_method" == "checkm_checkm2" ] && [[ -n "$(find binsO -maxdepth 1 -name '*.fa' -print -quit)" ]]; then
+		run_checkm2_report binsO
+	fi
 fi
 
+if [ "$run_checkm" == "true" ] && [ "$dereplicate" == "false" ]; then
+	if [[ -n "$(find binsO -maxdepth 1 -name '*.fa' -print -quit)" ]]; then
+		run_checkm2_report binsO
+	else
+		printf 'Name\tCompleteness\tContamination\tCompleteness_Model_Used\tTranslation_Table_Used\tCoding_Density\tContig_N50\tAverage_Gene_Length\tGenome_Size\tGC_Content\tTotal_Coding_Sequences\tTotal_Contigs\tMax_Contig_Length\tAdditional_Notes\n' > binsO.quality_report.tsv
+	fi
+fi
 
 if [ "$run_checkm" == "true" ]; then
 	comm "making completion and contamination ranking plots for all refinement iterations"
@@ -495,26 +583,29 @@ if [[ -s work_files/binsM.stats ]]; then
 	rm -r ${bins1##*/}* ${bins2##*/}* ${bins3##*/}*
 fi
 
-if [[ $n_binnings -ne 1 ]]; then
-	mkdir work_files
-	for f in binsA* binsB* binsC* binsM* binsO*; do
-		mv $f work_files/
-	done
-fi
+mkdir -p work_files
+for f in binsA* binsB* binsC* binsM* binsO*; do
+	if [[ -e $f ]]; then mv $f work_files/; fi
+done
 
 
 cp -r work_files/binsO metawrap_${comp}_${cont}_bins
 cp work_files/binsO.stats metawrap_${comp}_${cont}_bins.stats
 
 ### modified with metalink ###
-cp work_files/binsO.Chdb.tsv metawrap_${comp}_${cont}_bins.Chdb.tsv
+if [ "$quality_method" == "checkm_checkm2" ]; then
+	cp work_files/binsO.Chdb.tsv metawrap_${comp}_${cont}_bins.Chdb.tsv
+fi
+cp work_files/binsO.quality_report.tsv metawrap_${comp}_${cont}_bins.quality_report.tsv
 ### modified with metalink ###
 
 cp -r work_files/binsA ${bins1##*/}
 cp work_files/binsA.stats ${bins1##*/}.stats
 
-cp -r work_files/binsB ${bins2##*/}
-cp work_files/binsB.stats ${bins2##*/}.stats
+if [[ $n_binnings -ge 2 ]]; then
+	cp -r work_files/binsB ${bins2##*/}
+	cp work_files/binsB.stats ${bins2##*/}.stats
+fi
 
 if [[ $n_binnings -eq 3 ]]; then
 	cp -r work_files/binsC ${bins3##*/}

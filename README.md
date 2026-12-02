@@ -82,8 +82,8 @@ The fastest way to get the Metalink CLI:
 
 ```bash
 # 1. Create a Python environment
-conda create -n metalink-0.3.12
-conda activate metalink-0.3.12
+conda create -n metalink-0.3.15
+conda activate metalink-0.3.15
 mamba install -c conda-forge -c bioconda python=3.11 snakemake=7.32.4 click ruamel.yaml graphviz
 
 # 2. Install Metalink from PyPI
@@ -113,8 +113,8 @@ git clone https://github.com/LiuyangLee/Metalink.git
 cd Metalink
 
 # 2. Create a Python environment for the Metalink CLI
-conda create -n metalink-0.3.12
-conda activate metalink-0.3.12
+conda create -n metalink-0.3.15
+conda activate metalink-0.3.15
 mamba install -c conda-forge -c bioconda python=3.11 snakemake=7.32.4 click ruamel.yaml graphviz
 
 # 3. Install Metalink CLI
@@ -124,8 +124,8 @@ pip install -e .
 #### Option 3: Bioconda Installation
 
 ```bash
-conda create -n metalink-0.3.12
-conda activate metalink-0.3.12
+conda create -n metalink-0.3.15
+conda activate metalink-0.3.15
 mamba install -c bioconda metalink
 ```
 
@@ -136,7 +136,7 @@ mamba install -c bioconda metalink
 #### Verify installation
 
 ```bash
-conda activate metalink-0.3.12
+conda activate metalink-0.3.15
 metalink --help
 metalink b --help
 ```
@@ -444,7 +444,7 @@ In this case Metalink creates a temporary config.c.runtime.*.yaml with the merge
 
 | Mode | Levels Included | Description |
 |------|-------------|-----------------|
-| `b` | base | trim, assembly, binning, checkm |
+| `b` | base | trim, assembly, binning, mMAG quality control (optional CheckM2 or CheckM + CheckM2) |
 | `r` | reads | reads taxonomy and function annotations |
 | `c` | contigs | contigs taxonomy and function annotations |
 | `cr` | contigs + unmapped reads | c + r integration |
@@ -511,7 +511,7 @@ Guidance from the `mapping_rate` column:
 
 ### MAG modes and MAG quality summary
 
-MAG-bearing modes (`m`, `mc`, `mcr`, `vm`, `vmc`, `vmcr`, and `pmr --mags m`|`vm`) bin contigs into MAGs, quality-control them with CheckM/CheckM2, and dereplicate with dRep. For a quick look at binning quality, the base (`b`) chain already produces a project-level MAG quality summary: `results/b-project/08_MAG_quality_summary/{project}.MAG_quality_summary.tsv` / `.pdf`
+MAG-bearing modes (`m`, `mc`, `mcr`, `vm`, `vmc`, `vmcr`, and `pmr --mags m`|`vm`) bin contigs into MAGs, quality-control them in the base (`b`) chain, and dereplicate with dRep. For a quick look at binning quality, the base chain already produces a project-level MAG quality summary: `results/b-project/08_MAG_quality_summary/{project}.MAG_quality_summary.tsv` / `.pdf`
 
 <p align="center">
   <img src="Fig.6.png" alt="MAG quality distribution" width="70%">
@@ -702,4 +702,4 @@ Additionally, please cite the underlying tools and databases used in your analys
 
 ## License
 
-Metalink is released under the GNU General Public License v3.0 (GPL-3.0). See [LICENSE](LICENSE) for details.
+Metalink original code is released under the MIT License. Bundled third-party components retain their respective licenses, including GPL-3.0-or-later (ViWrap), MIT (MetaWRAP), and AGPL-3.0-or-later (Binning_refiner). See [LICENSE](LICENSE) and [LICENSES](LICENSES) for details. The complete distribution remains subject to all applicable license obligations.

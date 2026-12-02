@@ -19,6 +19,7 @@ taxid_tax_path = config["Directory"]["database"]["taxid_tax_path"]
 taxid_fun_path = config["Directory"]["database"]["taxid_fun_path"]
 contigs_taxonomy_classify_method = config["Params_c_sample"]["01_taxonomy"]["contigs_taxonomy_classify_method"]
 contigs_function_classify_method = config["Params_c_sample"]["02_function"]["contigs_function_classify_method"]
+gene_depth_source = config["Params_b_sample"]["09_gene_depth"]["gene_depth_source"]
 
 
 folder_checks = [
@@ -176,6 +177,7 @@ rule c_sample_05_merge_tax_fun_depth:
         contigs_fun_mk = path + 'markers/c-sample/02_function/classify_done/{sample}.mk',
         contigs_ffn_length = path + 'results/b-sample/07_contigs/contigs_ffn_length/{sample}',
         contigs_depth = path + 'results/b-sample/07_contigs/contigs_filter_depth/{sample}',
+        contigs_orf_depth = path + 'results/b-sample/07_contigs/contigs_orf_depth/{sample}' if gene_depth_source == "orf" else [],
         reads_length = path + 'results/b-sample/01_trim_stats/{sample}_trimmed_s.fastq.stats',
     output:
         summary_Tax = path + 'results/c-sample/05_merge_tax_fun_depth/summary/{sample}.summary_Tax.tsv',
@@ -202,6 +204,7 @@ rule c_sample_05_merge_tax_fun_depth:
         out_CAMI_format = path + 'results/c-sample/05_merge_tax_fun_depth/Taxa_abundance/{sample}.Taxa_abundance.CAMI_format.tsv',
         CAMI_format_output = config["Params_c_sample"]["05_merge_tax_fun_depth"]["CAMI_format_output"],
         output_detail = config["Params_c_sample"]["05_merge_tax_fun_depth"]["output_detail"],
+        contig_orf_depth_arg = lambda wc: f"--in_contig_orf_depth {path}results/b-sample/07_contigs/contigs_orf_depth/{wc.sample}" if gene_depth_source == "orf" else "",
     threads: config["Params_c_sample"]["05_merge_tax_fun_depth"]["threads"]
     conda:
         config["conda_envs"]["metalink-main"]
@@ -234,6 +237,7 @@ rule c_sample_05_merge_tax_fun_depth:
                 --in_contig_fun_detail {params.contigs_fun_detail} \
                 --in_contig_ffn_length {input.contigs_ffn_length} \
                 --in_contig_depth {input.contigs_depth} \
+                {params.contig_orf_depth_arg} \
                 --in_read_length {input.reads_length} \
                 --minORFLen {params.minORFLen} \
                 --KO_mode {params.KO_mode} \

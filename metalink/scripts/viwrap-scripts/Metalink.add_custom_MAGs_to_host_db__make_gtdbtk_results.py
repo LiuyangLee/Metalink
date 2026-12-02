@@ -1,4 +1,10 @@
 #!/usr/bin/env python3
+# SPDX-FileCopyrightText: 2022 Zhichao Zhou
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Based on ViWrap: https://github.com/AnantharamanLab/ViWrap
+# Metalink modifications (2026):
+# - Added GTDB-Tk outgroup-taxon resolution and GTDBTK_DATA_PATH configuration.
+# - Switched to fna inputs and direct output paths, and added command logging.
 
 try:
     import warnings

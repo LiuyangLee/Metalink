@@ -29,6 +29,7 @@ for item in folder_checks:
 
 #pmr_v_sample_mapping_method=bwamem,bwamem2,strobealign,minibwa
 pmr_v_sample_mapping_method = config["Params_pmr_v_sample"]["03_mapping"]["method"]
+gene_depth_source = config["Params_b_sample"]["09_gene_depth"]["gene_depth_source"]
 def _pmr_v_sample_03_mapping_get_mk(wildcards, rule_type):
     if pmr_v_sample_mapping_method == "strobealign":
         if rule_type == "index":
@@ -79,10 +80,8 @@ pmr_v_project_07_iphop_suffix = _pmr_v_project_07_iphop_get_suffix()
 
 
 def pmr_v_summary_input(wildcards):
-    # the project-level vMAG_summary_info.tsv is a side effect of the
-    # v_project_10_summary_* rules (only their mk is a declared output), so a
-    # fresh DAG has no producer for it: depend on the tsv once it exists, and
-    # on the summary marker otherwise.
+    # vMAG_summary_info.tsv remains a side effect of the summary rules; depend
+    # on it once it exists, and on the summary marker otherwise.
     f = path + 'results/v-project/10_summary/' + pmr_v_project_07_iphop_suffix + '/{project}/vMAG_summary_info.tsv'.format(project=wildcards.project)
     if os.path.exists(f):
         return f
@@ -565,6 +564,43 @@ rule pmr_v_sample_03_coverm_contigs:
         fi >> {log} 2>&1
         """
 
+if gene_depth_source == "orf":
+    rule pmr_v_sample_03_orf_depth:
+        """Compute per-ORF mean depth from the project-level vMAG BAM and ORF coordinates."""
+        input:
+            bam = path + 'results/pmr_v-sample/03_mapping/' + pmr_v_sample_mapping_method + '/{project}/{sample}.bam',
+            virus_annotation = path + 'results/v-project/10_summary/' + pmr_v_project_07_iphop_suffix + '/{project}/Virus_annotation_results.tsv',
+        output:
+            orf_depth = path + 'results/pmr_v-sample/03_orf_depth/{project}/{sample}.tsv',
+        conda:
+            config["conda_envs"]["metalink-main"]
+        params:
+            min_read_percent_identity = config["Params_b_sample"]["09_gene_depth"]["min_read_percent_identity"],
+            min_read_aligned_length = config["Params_b_sample"]["09_gene_depth"]["min_read_aligned_length"],
+        threads: config["Params_pmr_v_sample"]["03_coverm_contigs"]["threads"]
+        log:
+            path + 'logs/pmr_v-sample/03_orf_depth/{project}/{sample}.log'
+        benchmark:
+            path + 'benchmarks/pmr_v-sample/03_orf_depth/{project}/{sample}.benchmark'
+        shell:
+            """
+            if [ -s {input.bam} ] && [ -s {input.virus_annotation} ]; then
+                python {Dir_script_metalink}/compute_orf_depth.py \
+                    --bam {input.bam} \
+                    --orf-loci {input.virus_annotation} \
+                    --input-format virus_annotation \
+                    --viral-contig-from-genome \
+                    --min-read-percent-identity {params.min_read_percent_identity} \
+                    --min-read-aligned-length {params.min_read_aligned_length} \
+                    --threads {threads} \
+                    --skip-missing-contigs \
+                    --out {output.orf_depth} > {log} 2>&1
+            else
+                echo "BAM or virus annotation missing/empty; writing empty ORF depth file." > {log}
+                printf 'qaccver\tORFLen\tAvg_fold\n' > {output.orf_depth}
+            fi
+            """
+
 rule pmr_v_project_10_merge:
     input:
         coverm = expand(path + 'results/pmr_v-sample/03_coverm_MAGs/{project}/{sample}.tsv', project=PROJECT_INDEX, sample=SAMPLE_INDEX),
@@ -604,6 +640,7 @@ rule pmr_v_project_12_delete_bam:
         out_coverm = path + 'results/pmr_v-sample/03_coverm_MAGs/{project}/{sample}.tsv',
         out_coverm_contigs = path + 'results/pmr_v-sample/03_coverm_contigs/{project}/{sample}.tsv',
         bam_stats = path + 'results/pmr_v-sample/04_bam_summary/{project}/{sample}.bam_stats.tsv',
+        orf_depth = path + 'results/pmr_v-sample/03_orf_depth/{project}/{sample}.tsv' if gene_depth_source == "orf" else [],
     output:
         mk = path + 'markers/pmr_v-project/12_delete_bam/{project}/{sample}.mk'
     threads: 1
@@ -628,6 +665,7 @@ rule pmr_v_sample_05_merge_tax_fun_depth:
         contigs_depth = path + 'results/pmr_v-sample/03_coverm_contigs/{project}/{sample}.tsv',
         mk_vsum = path + 'markers/v-project/10_summary/' + pmr_v_project_07_iphop_suffix + '/{project}.mk',
         mk_gate = path + 'markers/pmr_v-project/02_quality_gate/{project}.mk',
+        orf_depth = path + 'results/pmr_v-sample/03_orf_depth/{project}/{sample}.tsv' if gene_depth_source == "orf" else [],
     output:
         summary_Tax = path + 'results/pmr_v-sample/05_merge_tax_fun_depth/{project}/summary/{sample}.summary_Tax.tsv',
         summary_ORF_KO = path + 'results/pmr_v-sample/05_merge_tax_fun_depth/{project}/summary/{sample}.summary_ORF_KO.tsv',
@@ -651,6 +689,7 @@ rule pmr_v_sample_05_merge_tax_fun_depth:
         out_CAMI_format = path + 'results/pmr_v-sample/05_merge_tax_fun_depth/{project}/Taxa_abundance/{sample}.Taxa_abundance.CAMI_format.tsv',
         CAMI_format_output = config["Params_pmr_v_sample"]["05_merge_tax_fun_depth"]["CAMI_format_output"],
         output_detail = config["Params_pmr_v_sample"]["05_merge_tax_fun_depth"]["output_detail"],
+        viral_orf_depth_arg = lambda wc: f"--in_viral_orf_depth {path}results/pmr_v-sample/03_orf_depth/{wc.project}/{wc.sample}.tsv" if gene_depth_source == "orf" else "",
     threads: config["Params_pmr_v_sample"]["05_merge_tax_fun_depth"]["threads"]
     conda: config["conda_envs"]["metalink-main"]
     log:
@@ -681,6 +720,7 @@ rule pmr_v_sample_05_merge_tax_fun_depth:
         else
             echo "Found non-empty vMAG_summary_info.filter.tsv, running pmr-mode." >> {log}
             Rscript {Dir_script_metalink}/combine_taxonomy_function_depth.pmr_v.cmd.R \
+                {params.viral_orf_depth_arg} \
                 --in_taxid_tax {params.taxid_tax} \
                 --in_vMAGs_tax_detail {params.vMAGs_tax_detail_filter} \
                 --in_vMAGs_ffn_length {params.vMAGs_ffn_length} \

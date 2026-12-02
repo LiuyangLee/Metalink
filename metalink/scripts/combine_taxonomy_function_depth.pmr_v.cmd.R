@@ -42,6 +42,8 @@ option_list <- list(
               help="in_MAGs_depth.tsv (coverm genome output)"),
   make_option("--in_contig_depth", type="character", default=NULL,
               help="in_contig_depth.tsv (coverm contig dense output)"),
+  make_option("--in_viral_orf_depth", type="character", default=NULL,
+              help="in_viral_orf_depth.tsv (metatranscriptome: per-ORF mean depth)"),
   make_option("--minORFLen", type="numeric", default=0,
               help="Min threshhold for ORF length"),
   make_option("--sample_name", type="character", default=NULL,
@@ -103,6 +105,7 @@ in_vMAGs_tax_detail <- opt$in_vMAGs_tax_detail
 in_vMAGs_ffn_length <- opt$in_vMAGs_ffn_length
 in_MAGs_depth <- opt$in_MAGs_depth
 in_contig_depth <- opt$in_contig_depth
+in_viral_orf_depth <- opt$in_viral_orf_depth
 minORFLen <- opt$minORFLen
 sample_name <- opt$sample_name
 KO_mode <- opt$KO_mode
@@ -393,12 +396,17 @@ depth[, c("contig", "genome_Contig") := NULL]
 v_ffn_length = v_ffn_length[sample_Contig %in% depth$sample_Contig]
 cat(paste0('[',format(Sys.time(), "%Y-%m-%d %H:%M:%S"),']'),'Total ORFs for vMAGs with depth:',nrow(v_ffn_length), '\n')
 
-# left join of v_ffn_length (x) onto depth (y) by sample_Contig,
-# replacing merge(., depth, all.x = T, by = "sample_Contig")
 v_ffn_length_depth = depth[
   v_ffn_length[, .(sample_Contig, qaccver, ORFLen, sample, genome)],
   on = "sample_Contig"
 ][, .(sample_Contig, qaccver, ORFLen, sample, Avg_fold, genome)]
+
+v_ffn_length_depth[, Avg_fold := as.numeric(Avg_fold)]
+if (!is.null(in_viral_orf_depth) && file.exists(in_viral_orf_depth) && file.size(in_viral_orf_depth) > 0) {
+  cat(paste0('[',format(Sys.time(), "%Y-%m-%d %H:%M:%S"),']'),'Extract per-ORF depth from:',in_viral_orf_depth,'\n')
+  orf_depth = fread(in_viral_orf_depth, sep = '\t', header = T, select = c("qaccver", "Avg_fold"), data.table = T)
+  v_ffn_length_depth[orf_depth, on = "qaccver", Avg_fold := i.Avg_fold]
+}
 
 rm(vMAGs_ffn_infor, v_ffn_length)
 

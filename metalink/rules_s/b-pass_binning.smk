@@ -13,14 +13,17 @@ import sys
 Dir_script_metalink = config["Directory"]["script"]["metalink"]
 kegg_modules_ko_info_path = config["Directory"]["script"]["kegg_modules_ko_info_path"]
 kraken2_taxonomy_db = config["Directory"]["database"]["kraken2_taxonomy_db"]
+bin_quality_method = config["Params_b_sample"]["06_bin_checkm"].get("quality_method", "checkm2")
+primary_qc_stats_dir = "checkm2_stats" if bin_quality_method == "checkm2" else "checkm_stats"
 
 folder_checks = [
                 path + 'results/',
                 path + 'results/b-sample/',
                 path + 'results/b-sample/06_bin_checkm/',
+                path + 'results/b-sample/06_bin_checkm2/',
                 path + 'results/b-sample/08_gather_bin_high_quality/',
                 path + 'results/b-sample/08_gather_bin_high_quality/bin_genome_fna_renamed/',
-                path + 'results/b-sample/08_gather_bin_high_quality/checkm_stats/',
+                path + 'results/b-sample/08_gather_bin_high_quality/' + primary_qc_stats_dir + '/',
                 path + 'results/b-project/'
                 ]
 
@@ -31,13 +34,18 @@ rule b_sample_06_bin_checkm:
     input:
         in_path = lambda wildcards: SAMPLE_PATHS[wildcards.sample]["mMAG_dir"],
     output:
-        mk = path + 'markers/b-sample/06_bin_checkm/{sample}.mk'
+        mk = path + 'markers/b-sample/06_bin_checkm/{sample}.mk',
+        report = path + 'results/b-sample/06_bin_checkm2/{sample}/quality_report.tsv',
     threads: config["Params_b_sample"]["06_bin_checkm"]["threads"]
     conda:
         config["conda_envs"]["metalink-binning"]
     params:
+        quality_method = bin_quality_method,
         out_path = path + 'results/b-sample/06_bin_checkm/{sample}/',
+        checkm2_path = path + 'results/b-sample/06_bin_checkm2/{sample}/',
         stats = path + 'results/b-sample/06_bin_checkm/{sample}/checkm_bins.Chdb.tsv',
+        checkm2_env = config["conda_envs"]["metalink-checkm2"],
+        checkm2_db = config["Directory"]["database"]["checkm2_db"],
         genometype = 'fa',
     priority: 60
     log:
@@ -47,13 +55,18 @@ rule b_sample_06_bin_checkm:
     shell:
         r"""
         if [ -d "{input.in_path}" ] && [ -n "$(find -L {input.in_path} -maxdepth 1 -type f \( -name '*.fasta' -o -name '*.fa' -o -name '*.fna' \) -print -quit)" ]; then
-            echo "Found bins in {input.in_path}, running checkm..." > {log}
-            rm -rf {params.out_path} 2>> {log}
-            mkdir -p {params.out_path} 2>> {log}
-            checkm lineage_wf -x {params.genometype} {input.in_path} {params.out_path} -t {threads} --pplacer_threads {threads} >> {log} 2>&1
-            checkm qa --tab_table {params.out_path}/lineage.ms {params.out_path} -f {params.stats} -t {threads} -o 2 >> {log} 2>&1
+            echo "Found bins in {input.in_path}, running quality method {params.quality_method}..." > {log}
+            rm -rf {params.out_path} {params.checkm2_path} 2>> {log}
+            mkdir -p {params.out_path} {params.checkm2_path} 2>> {log}
+            if [ "{params.quality_method}" = "checkm_checkm2" ]; then
+                checkm lineage_wf -x {params.genometype} {input.in_path} {params.out_path} -t {threads} --pplacer_threads {threads} >> {log} 2>&1
+                checkm qa --tab_table {params.out_path}/lineage.ms {params.out_path} -f {params.stats} -t {threads} -o 2 >> {log} 2>&1
+            fi
+            conda run -n {params.checkm2_env} checkm2 predict --input {input.in_path} --output-directory {params.checkm2_path} --threads {threads} --database_path {params.checkm2_db} -x {params.genometype} --force >> {log} 2>&1
         else
-            echo "No bins (.fasta/.fa/.fna) found in {input.in_path}, skipping checkm." >> {log}
+            echo "No bins (.fasta/.fa/.fna) found in {input.in_path}, skipping quality assessment." >> {log}
+            mkdir -p {params.checkm2_path}
+            printf 'Name\tCompleteness\tContamination\tCompleteness_Model_Used\tTranslation_Table_Used\tCoding_Density\tContig_N50\tAverage_Gene_Length\tGenome_Size\tGC_Content\tTotal_Coding_Sequences\tTotal_Contigs\tMax_Contig_Length\tAdditional_Notes\n' > {output.report}
         fi
         touch {output.mk}
         """
@@ -63,14 +76,18 @@ rule b_sample_08_gather_bin_checkm_stats:
     input:
         mk_4 = path + 'markers/b-sample/06_bin_checkm/{sample}.mk',
     output:
-        tsv = path + 'results/b-sample/08_gather_bin_high_quality/checkm_stats/{sample}.csv',
+        tsv = path + 'results/b-sample/08_gather_bin_high_quality/' + primary_qc_stats_dir + '/{sample}.csv',
+        report = path + 'results/b-sample/08_gather_bin_high_quality/checkm2_stats/{sample}.quality_report.tsv',
     params:
         sample = '{sample}',
+        quality_method = bin_quality_method,
         input_bin_dir = lambda wildcards: SAMPLE_PATHS[wildcards.sample]["mMAG_dir"],
         min_completeness = config["Params_b_sample"]["06_bin_checkm"].get("min_completeness", 50),
         max_contamination = config["Params_b_sample"]["06_bin_checkm"].get("max_contamination", 10),
         min_quality_score = config["Params_b_sample"]["06_bin_checkm"].get("min_quality_score", 50),
-        stats = path + 'results/b-sample/06_bin_checkm/{sample}/checkm_bins.Chdb.tsv',
+        checkm_stats = path + 'results/b-sample/06_bin_checkm/{sample}/checkm_bins.Chdb.tsv',
+        quality_report = path + 'results/b-sample/06_bin_checkm2/{sample}/quality_report.tsv',
+        checkm2_out = path + 'results/b-sample/08_gather_bin_high_quality/checkm2_stats/{sample}.csv',
         bin_high_quality = path + 'results/b-sample/08_gather_bin_high_quality/bin_genome_fna_raw/{sample}/',
         bin_high_quality_renamed = path + 'results/b-sample/08_gather_bin_high_quality/bin_genome_fna_renamed/{sample}/',
     threads: config["Params_b_sample"]["08_bin_prodigal"]["threads"]
@@ -82,26 +99,26 @@ rule b_sample_08_gather_bin_checkm_stats:
         path + 'benchmarks/b-sample/08_gather_bin_high_quality/checkm_stats/{sample}.gather_bin_checkm_tsv.benchmark'
     shell:
         """
-        echo "[gather_bin_checkm_stats PARAMS] min_completeness={params.min_completeness}, max_contamination={params.max_contamination}, min_quality_score={params.min_quality_score}" > {log}
-        if [ -d "{params.bin_high_quality}" ];then rm -r {params.bin_high_quality};else echo "Folder {params.bin_high_quality} not exist, gather_bin_checkm_stats good to go." >> {log};fi
-        if [ -d "{params.bin_high_quality_renamed}" ];then rm -r {params.bin_high_quality_renamed};else echo "Folder {params.bin_high_quality_renamed} not exist, gather_bin_checkm_stats good to go." >> {log};fi
-        STATS="{params.stats}"
-        if [ -f "$STATS" ]; then
-            mkdir -p {params.bin_high_quality}
-            mkdir -p {params.bin_high_quality_renamed}
-            python {Dir_script_metalink}/gather_bins_checkm.no_add_name.py {params.sample} "$STATS" {params.input_bin_dir} {params.bin_high_quality} {params.bin_high_quality_renamed} {output.tsv} {params.min_completeness} {params.max_contamination} {params.min_quality_score} >> {log} 2>&1
+        echo "[gather_bin_quality PARAMS] method={params.quality_method}, min_completeness={params.min_completeness}, max_contamination={params.max_contamination}, min_quality_score={params.min_quality_score}" > {log}
+        if [ -d "{params.bin_high_quality}" ];then rm -r {params.bin_high_quality};fi
+        if [ -d "{params.bin_high_quality_renamed}" ];then rm -r {params.bin_high_quality_renamed};fi
+        mkdir -p {params.bin_high_quality} {params.bin_high_quality_renamed}
+        if [ "{params.quality_method}" = "checkm2" ] && [ -s "{params.quality_report}" ]; then
+            python {Dir_script_metalink}/gather_bins_checkm2.py {params.sample} {params.quality_report} {params.input_bin_dir} {params.bin_high_quality} {params.bin_high_quality_renamed} {output.tsv} {output.report} {params.min_completeness} {params.max_contamination} {params.min_quality_score} --no-add-name >> {log} 2>&1
+        elif [ "{params.quality_method}" = "checkm_checkm2" ] && [ -s "{params.checkm_stats}" ] && [ -s "{params.quality_report}" ]; then
+            python {Dir_script_metalink}/gather_bins_checkm.py {params.sample} {params.checkm_stats} {params.input_bin_dir} {params.bin_high_quality} {params.bin_high_quality_renamed} {output.tsv} {params.min_completeness} {params.max_contamination} {params.min_quality_score} --no-add-name >> {log} 2>&1
+            python {Dir_script_metalink}/gather_bins_checkm2.py {params.sample} {params.quality_report} {params.input_bin_dir} {params.bin_high_quality} {params.bin_high_quality_renamed} {params.checkm2_out} {output.report} {params.min_completeness} {params.max_contamination} {params.min_quality_score} {output.tsv} --no-add-name >> {log} 2>&1
         else
-            echo "File $STATS not exist" >&2
-            mkdir -p {params.bin_high_quality}
-            mkdir -p {params.bin_high_quality_renamed}
+            echo "Required quality output is missing for method {params.quality_method}" >> {log}
             touch {output.tsv}
-        fi >> {log} 2>&1
+            printf 'Name\tCompleteness\tContamination\tCompleteness_Model_Used\tTranslation_Table_Used\tCoding_Density\tContig_N50\tAverage_Gene_Length\tGenome_Size\tGC_Content\tTotal_Coding_Sequences\tTotal_Contigs\tMax_Contig_Length\tAdditional_Notes\n' > {output.report}
+        fi
         """
 
 rule b_sample_08_bin_prodigal:
     priority: 80
     input:
-        tsv = path + 'results/b-sample/08_gather_bin_high_quality/checkm_stats/{sample}.csv',
+        tsv = path + 'results/b-sample/08_gather_bin_high_quality/' + primary_qc_stats_dir + '/{sample}.csv',
     output:
         bin_ffn_length = path + 'results/b-sample/08_gather_bin_high_quality/bin_ffn_length/{sample}',
         ORF_loci = path + 'results/b-sample/08_gather_bin_high_quality/bin_ORF_loci/{sample}',
@@ -160,9 +177,43 @@ rule b_sample_08_bin_prodigal:
         touch {output.mk}
         """
 
+if config["Params_b_sample"]["09_gene_depth"]["gene_depth_source"] == "orf":
+    rule b_sample_08_bin_orf_depth:
+        input:
+            bam = path + 'results/b-sample/03_mapping/' + base_sample_mapping_method + '/{sample}.bam',
+            ORF_loci = path + 'results/b-sample/08_gather_bin_high_quality/bin_ORF_loci/{sample}',
+        output:
+            orf_depth = path + 'results/b-sample/08_gather_bin_high_quality/bin_orf_depth/{sample}',
+        conda: config["conda_envs"]["metalink-main"]
+        params:
+            min_read_percent_identity = config["Params_b_sample"]["09_gene_depth"]["min_read_percent_identity"],
+            min_read_aligned_length = config["Params_b_sample"]["09_gene_depth"]["min_read_aligned_length"],
+        threads: config["Params_b_sample"]["08_bin_prodigal"]["threads"]
+        log:
+            path + 'logs/b-sample/08_bin_orf_depth/{sample}.log'
+        benchmark:
+            path + 'benchmarks/b-sample/08_bin_orf_depth/{sample}.benchmark'
+        shell:
+            """
+            if [ -s {input.bam} ] && [ -s {input.ORF_loci} ]; then
+                python {Dir_script_metalink}/compute_orf_depth.py \
+                    --bam {input.bam} \
+                    --orf-loci {input.ORF_loci} \
+                    --input-format orf_loci \
+                    --min-read-percent-identity {params.min_read_percent_identity} \
+                    --min-read-aligned-length {params.min_read_aligned_length} \
+                    --threads {threads} \
+                    --contig-separator=--- \
+                    --out {output.orf_depth} > {log} 2>&1
+            else
+                echo "BAM or ORF_loci missing/empty; writing empty ORF depth file." > {log}
+                printf 'qaccver\tORFLen\tAvg_fold\n' > {output.orf_depth}
+            fi
+            """
+
 rule b_project_05_gather_project_bin_checkm_stats:
     input:
-        tsv = expand(path + 'results/b-sample/08_gather_bin_high_quality/checkm_stats/{sample}.csv', sample=SAMPLE_INDEX),
+        tsv = expand(path + 'results/b-sample/08_gather_bin_high_quality/' + primary_qc_stats_dir + '/{sample}.csv', sample=SAMPLE_INDEX),
     output:
         checkM = path + 'results/b-project/05_gather_project_bin_checkm_stats/{project}/05_checkm_high_quality_bins.csv',
         mk = path + 'markers/b-project/05_gather_project_bin_checkm_stats/{project}/05_gather_project_bin_checkm_stats.mk',
@@ -183,15 +234,15 @@ rule b_project_05_gather_project_bin_checkm_stats:
 
 
 rule b_project_08_MAG_quality_summary:
-    """Aggregate per-sample CheckM stats into a project-level MAG quality table
+    """Aggregate per-sample quality stats into a project-level MAG quality table
     and a completeness-vs-contamination figure (MIMAG tiers)."""
     input:
-        expand(path + 'results/b-sample/08_gather_bin_high_quality/checkm_stats/{sample}.csv', sample=SAMPLE_INDEX),
+        expand(path + 'results/b-sample/08_gather_bin_high_quality/' + primary_qc_stats_dir + '/{sample}.csv', sample=SAMPLE_INDEX),
     output:
         tsv = path + 'results/b-project/08_MAG_quality_summary/{project}.MAG_quality_summary.tsv',
         pdf = path + 'results/b-project/08_MAG_quality_summary/{project}.MAG_quality_summary.pdf',
     params:
-        in_dir = path + 'results/b-sample/08_gather_bin_high_quality/checkm_stats/',
+        in_dir = path + 'results/b-sample/08_gather_bin_high_quality/' + primary_qc_stats_dir + '/',
     threads: 1
     conda: config["conda_envs"]["metalink-main"]
     log:

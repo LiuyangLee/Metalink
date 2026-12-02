@@ -374,7 +374,9 @@ rule b_sample_07_contigs_prodigal:
         sample='{sample}',
         ctg = path + 'results/b-sample/03_index/' + base_sample_mapping_method + '/{sample}.assembly_filter.fna',
         assembly_filter_depth = path + 'results/b-sample/07_contigs/contigs_filter_depth/{sample}.tmp',
+        method = config["Params_b_sample"]["07_contigs_depth"]["method"],
         min_read_percent_identity = config["Params_b_sample"]["07_contigs_depth"]["min_read_percent_identity"],
+        min_read_aligned_length = config["Params_b_sample"]["07_contigs_depth"]["min_read_aligned_length"],
         contig_end_exclusion = config["Params_b_sample"]["07_contigs_depth"]["contig_end_exclusion"],
         min_contig_length = config["Params_b_sample"]["07_contigs_depth"]["min_contig_length"],
         extra_args = config["Params_b_sample"]["07_contigs_depth"]["extra_args"],
@@ -392,8 +394,27 @@ rule b_sample_07_contigs_prodigal:
                 -d {output.protein_ffn} \
                 -a {output.protein_faa} -o /dev/null
             seqkit fx2tab -l -n -i -H -j {threads} {output.protein_ffn} > {output.length}
-            jgi_summarize_bam_contig_depths {input.bam} --outputDepth {params.assembly_filter_depth} --maxEdgeBases {params.contig_end_exclusion} --percentIdentity {params.min_read_percent_identity} --minContigLength {params.min_contig_length}
-            awk -F'\t' '{{print $1"\t"$2"\t"$3}}' {params.assembly_filter_depth} | sed -e "s|^|{params.sample}---|" > {output.assembly_filter_depth}
+            COVERM_EXIT=0
+            coverm contig \
+                --bam-files {input.bam} \
+                --threads {threads} \
+                --methods {params.method} length \
+                --min-read-percent-identity {params.min_read_percent_identity} \
+                --min-read-aligned-length {params.min_read_aligned_length} \
+                --contig-end-exclusion {params.contig_end_exclusion} \
+                --output-format dense \
+                --output-file {params.assembly_filter_depth} || COVERM_EXIT=$?
+            if [ $COVERM_EXIT -ne 0 ]; then
+                if grep -q "no found reference sequences" {log}; then
+                    echo "CoverM: no reference sequences available; writing a zero-depth table."
+                    seqkit fx2tab -l -n -i -H -j {threads} {params.ctg} | \
+                        awk -F'\t' -v min_len={params.min_contig_length} 'BEGIN {{OFS="\t"; print "contigName", "contigLen", "totalAvgDepth"}} $2 ~ /^[0-9]+$/ && $2 >= min_len {{print $1, $2, 0}}' > {params.assembly_filter_depth}
+                else
+                    echo "CoverM failed with exit code $COVERM_EXIT."
+                    exit $COVERM_EXIT
+                fi
+            fi
+            awk -F'\t' -v min_len={params.min_contig_length} 'BEGIN {{OFS="\t"}} NR == 1 {{print "contigName", "contigLen", "totalAvgDepth"; next}} $3 >= min_len {{print $1, $3, $2}}' {params.assembly_filter_depth} | sed -e "s|^|{params.sample}---|" > {output.assembly_filter_depth}
             awk 'BEGIN {{OFS="\t"; print "ORF_name", "start", "end", "strand"}}
             />/ {{
                 split($0, parts, " # ")
@@ -407,6 +428,41 @@ rule b_sample_07_contigs_prodigal:
             touch {output.contigs_fna} {output.protein_ffn} {output.protein_faa} {output.length} {output.assembly_filter_depth} {output.ORF_loci}
         fi >{log} 2>&1
         """
+
+if config["Params_b_sample"]["09_gene_depth"]["gene_depth_source"] == "orf":
+    rule b_sample_07_contigs_orf_depth:
+        input:
+            bam = path + 'results/b-sample/03_mapping/' + base_sample_mapping_method + '/{sample}.bam',
+            ORF_loci = path + 'results/b-sample/07_contigs/contigs_ORF_loci/{sample}',
+        output:
+            orf_depth = path + 'results/b-sample/07_contigs/contigs_orf_depth/{sample}',
+        params:
+            sample = '{sample}',
+            min_read_percent_identity = config["Params_b_sample"]["09_gene_depth"]["min_read_percent_identity"],
+            min_read_aligned_length = config["Params_b_sample"]["09_gene_depth"]["min_read_aligned_length"],
+        conda: config["conda_envs"]["metalink-main"]
+        threads: config["Params_b_sample"]["07_contigs_depth"]["threads"]
+        log:
+            path + 'logs/b-sample/07_contigs_orf_depth/{sample}.log'
+        benchmark:
+            path + 'benchmarks/b-sample/07_contigs_orf_depth/{sample}.benchmark'
+        shell:
+            """
+            if [ -s {input.bam} ] && [ -s {input.ORF_loci} ]; then
+                python {Dir_script_metalink}/compute_orf_depth.py \
+                    --bam {input.bam} \
+                    --orf-loci {input.ORF_loci} \
+                    --input-format orf_loci \
+                    --min-read-percent-identity {params.min_read_percent_identity} \
+                    --min-read-aligned-length {params.min_read_aligned_length} \
+                    --threads {threads} \
+                    --contig-prefix "{params.sample}---" \
+                    --out {output.orf_depth} > {log} 2>&1
+            else
+                echo "BAM or ORF_loci missing/empty; writing empty ORF depth file." > {log}
+                printf 'qaccver\tORFLen\tAvg_fold\n' > {output.orf_depth}
+            fi
+            """
 
 rule b_project_03_contigs_stats:
     input:

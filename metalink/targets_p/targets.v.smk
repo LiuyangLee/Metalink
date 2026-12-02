@@ -14,6 +14,7 @@ rule v_end_target:
         s_mk_08  = expand(path + 'markers/v-sample/08_taxonomy/{sample}.mk', sample=SAMPLE_INDEX),
         s_cm_09  = expand(path + 'results/v-sample/09_coverm/{sample}/bin_coverage.tsv', sample=SAMPLE_INDEX),
         s_mk_10  = expand(path + 'markers/v-sample/10_summary/{sample}.mk', sample=SAMPLE_INDEX),
+        s_viral_orf_depth = expand(path + 'results/v-sample/10_summary/{sample}/viral_orf_depth.tsv', sample=SAMPLE_INDEX) if config['Params_b_sample']['09_gene_depth']['gene_depth_source'] == 'orf' else [],
         s_mk_11  = expand(path + 'markers/v-sample/11_visualization/{sample}.mk', sample=SAMPLE_INDEX),
         s_mk_12  = expand(path + 'markers/v-sample/12_delete_bam/{sample}.mk', sample=SAMPLE_INDEX) if not keep_intermediate('bam') else [],
         p_vc_01  = expand(path + 'results/v-project/06_vclust/{project}/clusters.tsv', project=PROJECT_INDEX) if RUN_PROJECT_LEVEL else [],

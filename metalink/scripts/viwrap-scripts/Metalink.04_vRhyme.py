@@ -1,5 +1,10 @@
 #!/usr/bin/env python3
-# metalink modified version
+# SPDX-FileCopyrightText: 2022 Zhichao Zhou
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Based on ViWrap: https://github.com/AnantharamanLab/ViWrap
+# Metalink modifications (2026):
+# - Added sample-prefixed genome/ORF IDs and fna naming.
+# - Rebuilt binned-contig membership for renamed bins and consolidated modified-bin FAA files.
 import sys
 import os
 import argparse
@@ -10,7 +15,6 @@ from datetime import datetime
 from pathlib import Path
 from glob import glob
 
-# modified from ViWrap
 
 try:
     import warnings

@@ -63,6 +63,10 @@ option_list <- list(
               help="min_KO_num_in_one_taxon: min number of KO genes (rows) a taxon (column) must contain"),
   make_option("--in_contig_depth", type="character", default=NULL,
               help="in_contig_depth.tsv"),
+  make_option("--in_mMAG_orf_depth", type="character", default=NULL,
+              help="in_mMAG_orf_depth.tsv (per-ORF mean depth for mMAGs)"),
+  make_option("--in_contig_orf_depth", type="character", default=NULL,
+              help="in_contig_orf_depth.tsv (per-ORF mean depth for unbinned contigs)"),
   make_option("--minORFLen", type="numeric", default=0,
               help="Min threshhold for ORF length"),
   make_option("--summary_Tax", type="character", default=NULL,
@@ -130,6 +134,8 @@ sample_name <- opt$sample_name
 KO_mode <- opt$KO_mode
 min_KO_num_in_one_taxon <- opt$min_KO_num_in_one_taxon
 in_contig_depth <- opt$in_contig_depth
+in_mMAG_orf_depth <- opt$in_mMAG_orf_depth
+in_contig_orf_depth <- opt$in_contig_orf_depth
 minORFLen <- opt$minORFLen
 summary_Tax <- opt$summary_Tax
 summary_ORF_KO <- opt$summary_ORF_KO
@@ -781,6 +787,20 @@ mc_ffn_length_depth[mc_depth[, .(sample_Contig, sample, Avg_fold, genome_Contig)
                          genome_Contig = i.genome_Contig)]
 setcolorder(mc_ffn_length_depth,
             c("sample_Contig","qaccver","ORFLen","sample","Avg_fold","genome_Contig","Source"))
+
+mc_ffn_length_depth[, Avg_fold := as.numeric(Avg_fold)]
+if (!is.null(in_mMAG_orf_depth) && file.exists(in_mMAG_orf_depth) && file.size(in_mMAG_orf_depth) > 0) {
+  cat(paste0('[',format(Sys.time(), "%Y-%m-%d %H:%M:%S"),']'),'Extract per-ORF depth for mMAGs from:',in_mMAG_orf_depth,'\n')
+  orf_depth = fread(in_mMAG_orf_depth, sep = '\t', header = T, select = c("qaccver", "Avg_fold"), data.table = T)
+  orf_depth[, Source := "mMAG"]
+  mc_ffn_length_depth[orf_depth, on = .(qaccver, Source), Avg_fold := i.Avg_fold]
+}
+if (!is.null(in_contig_orf_depth) && file.exists(in_contig_orf_depth) && file.size(in_contig_orf_depth) > 0) {
+  cat(paste0('[',format(Sys.time(), "%Y-%m-%d %H:%M:%S"),']'),'Extract per-ORF depth for contigs from:',in_contig_orf_depth,'\n')
+  contig_orf_depth = fread(in_contig_orf_depth, sep = '\t', header = T, select = c("qaccver", "Avg_fold"), data.table = T)
+  contig_orf_depth[, Source := "Contig"]
+  mc_ffn_length_depth[contig_orf_depth, on = .(qaccver, Source), Avg_fold := i.Avg_fold]
+}
 
 if (!("genome_Contig" %in% colnames(mc_taxonomy)))
   colnames(mc_taxonomy)[ncol(mc_taxonomy)] = "genome_Contig"

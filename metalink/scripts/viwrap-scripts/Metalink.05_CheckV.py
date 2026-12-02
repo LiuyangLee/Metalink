@@ -1,4 +1,10 @@
 #!/usr/bin/env python3
+# SPDX-FileCopyrightText: 2022 Zhichao Zhou
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Based on ViWrap: https://github.com/AnantharamanLab/ViWrap
+# Metalink modifications (2026):
+# - Changed CheckV input matching from fasta to fna.
+# - Skipped the Nlinked_viral_gn directory and made per-sample quality-summary parsing robust.
 
 import sys
 import os
@@ -10,7 +16,6 @@ from datetime import datetime
 from pathlib import Path
 from glob import glob
 
-# modified from ViWrap
 
 try:
     import warnings

@@ -18,6 +18,7 @@ taxid_fun_path = config["Directory"]["database"]["taxid_fun_path"]
 KO_length_ref_path = config["Directory"]["script"]["KO_length_ref_path"]
 contigs_taxonomy_classify_method = config["Params_c_sample"]["01_taxonomy"]["contigs_taxonomy_classify_method"]
 contigs_function_classify_method = config["Params_c_sample"]["02_function"]["contigs_function_classify_method"]
+gene_depth_source = config["Params_b_sample"]["09_gene_depth"]["gene_depth_source"]
 
 
 folder_checks = [
@@ -320,6 +321,8 @@ rule vcr_sample_05_merge_tax_fun_depth:
         reads_length = path + 'results/b-sample/01_trim_stats/{sample}_trimmed_s.fastq.stats',
         reads_fun_mk = path + 'markers/vcr-sample/04_function/classify_done/{sample}.mk',
         contigs_ORF_loci = path + 'results/b-sample/07_contigs/contigs_ORF_loci/{sample}',
+        contigs_orf_depth = path + 'results/b-sample/07_contigs/contigs_orf_depth/{sample}' if gene_depth_source == "orf" else [],
+        viral_orf_depth = path + 'results/v-sample/10_summary/{sample}/viral_orf_depth.tsv' if gene_depth_source == "orf" else [],
         vMAGs_summar_mk = path + 'markers/v-sample/10_summary/{sample}.mk',
     output:
         summary_Tax = path + 'results/vcr-sample/05_merge_tax_fun_depth/summary/{sample}.summary_Tax.tsv',
@@ -358,6 +361,8 @@ rule vcr_sample_05_merge_tax_fun_depth:
         CAMI_format_output = config["Params_vcr_sample"]["05_merge_tax_fun_depth"]["CAMI_format_output"],
         output_detail = config["Params_vcr_sample"]["05_merge_tax_fun_depth"]["output_detail"],
         reads_fna_length_arg = lambda wc: f'--in_read_fna_length {path}results/vcr-sample/02_FragGeneScanRs/{wc.sample}_unmapped_s.fna_length.gz' if READ_TYPE in _long_read_types else '',
+        contig_orf_depth_arg = lambda wc: f"--in_contig_orf_depth {path}results/b-sample/07_contigs/contigs_orf_depth/{wc.sample}" if gene_depth_source == "orf" else "",
+        viral_orf_depth_arg = lambda wc: f"--in_viral_orf_depth {path}results/v-sample/10_summary/{wc.sample}/viral_orf_depth.tsv" if gene_depth_source == "orf" else "",
     threads: config["Params_vcr_sample"]["05_merge_tax_fun_depth"]["threads"]
     conda:
         config["conda_envs"]["metalink-main"]
@@ -413,6 +418,7 @@ rule vcr_sample_05_merge_tax_fun_depth:
         elif [ -n "$vMAGs_miss" ] && [ -n "$reads_miss" ] && [ -z "$contigs_miss" ]; then
             echo "No vMAGs and reads, but contigs present; running contigs-only merge." >> {log}
             Rscript {Dir_script_metalink}/combine_taxonomy_function_depth.c.cmd.R \
+                {params.contig_orf_depth_arg} \
                 --in_taxid_tax {params.taxid_tax} \
                 --in_taxid_fun {params.taxid_fun} \
                 --contigs_taxonomy_classify_method {params.contigs_taxonomy_classify_method} \
@@ -484,6 +490,7 @@ rule vcr_sample_05_merge_tax_fun_depth:
         elif [ -n "$vMAGs_miss" ] && [ -z "$reads_miss" ] && [ -z "$contigs_miss" ]; then
             echo "No vMAGs, but reads and contigs present; running contigs-reads merge." >> {log}
             Rscript {Dir_script_metalink}/combine_taxonomy_function_depth.cr.cmd.R \
+                {params.contig_orf_depth_arg} \
                 --in_taxid_tax {params.taxid_tax} \
                 --in_taxid_fun {params.taxid_fun} \
                 --in_KO_length_ref {params.in_KO_length_ref} \
@@ -498,6 +505,7 @@ rule vcr_sample_05_merge_tax_fun_depth:
                 --in_read_ffn_length {input.reads_ffn_length} \
                 {params.reads_fna_length_arg} \
                 --in_contig_depth {input.contigs_depth} \
+                {params.contig_orf_depth_arg} \
                 --in_read_length {input.reads_length} \
                 --sample_name {wildcards.sample} \
                 --read_type {params.read_type} \
@@ -535,6 +543,8 @@ rule vcr_sample_05_merge_tax_fun_depth:
                 --in_contig_fun_detail {params.contigs_fun_detail} \
                 --in_contig_ffn_length {input.contigs_ffn_length} \
                 --in_contig_depth {input.contigs_depth} \
+                {params.contig_orf_depth_arg} \
+                {params.viral_orf_depth_arg} \
                 --in_contigs_ORF_loci {input.contigs_ORF_loci} \
                 --in_vMAGs_tax_detail {params.vMAGs_tax_detail_filter} \
                 --in_vMAGs_ffn_length {params.vMAGs_ffn_length} \
@@ -582,6 +592,8 @@ rule vcr_sample_05_merge_tax_fun_depth:
                 --in_read_ffn_length {input.reads_ffn_length} \
                 {params.reads_fna_length_arg} \
                 --in_contig_depth {input.contigs_depth} \
+                {params.contig_orf_depth_arg} \
+                {params.viral_orf_depth_arg} \
                 --in_contigs_ORF_loci {input.contigs_ORF_loci} \
                 --in_vMAGs_tax_detail {params.vMAGs_tax_detail_filter} \
                 --in_vMAGs_ffn_length {params.vMAGs_ffn_length} \

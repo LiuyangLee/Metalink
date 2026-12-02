@@ -40,6 +40,8 @@ option_list <- list(
                 Order, Family,Genus, Species, e.g., meer_drep99_all.summary.tsv"),
   make_option(c("--checkM"), type="character", default=NULL,
               help="checkM table, colnames would be transformed to completeness, contamination, e.g., genomeInformation.csv"),
+  make_option(c("--quality_method"), type="character", default="checkm2",
+              help="MAG quality method: checkm2 or checkm_checkm2"),
   make_option(c("--genome_stat"), type="character", default=NULL,
               help="Genome statis table, colnames would be transformed to Genome, GC,..., e.g., genome_stat.tsv"),
   make_option(c("--protein_stat"), type="character", default=NULL,
@@ -69,6 +71,10 @@ in_taxid_tax <- opt$in_taxid_tax
 taxonomy_classify_method <- opt$taxonomy_classify_method
 taxonomy <- opt$taxonomy
 checkM <- opt$checkM
+quality_method <- opt$quality_method
+if (!quality_method %in% c("checkm2", "checkm_checkm2")) {
+  stop("--quality_method must be 'checkm2' or 'checkm_checkm2'")
+}
 genome_stat <- opt$genome_stat
 protein_stat <- opt$protein_stat
 in_coverm_trimmed_mean <- opt$in_coverm_trimmed_mean
@@ -137,14 +143,21 @@ Ref_taxonomy = seqid_taxid_detail %>%
   rename_GTDB_taxonomy_dataframe(.) %>%
   {mutate(., NewTax = gsub("New", "Unclassified", .$NewTax))}
 ########### checkM from dRep_99 ########
-Ref_checkM = read.csv(checkM, sep = ',', quote='', header = T, check.names=FALSE) %>%
-  {.[,c(1:4)]}
-colnames(Ref_checkM)=c(
-  'ID',	'Completeness1','Contamination1','strain_heterogeneity'
-)
-Ref_checkM$ID = Ref_checkM$ID %>% {gsub("\\.fna$", "", .)}
-Ref_checkM$ID = Ref_checkM$ID %>% {gsub("\\.faa$", "", .)}
-Ref_checkM$ID = Ref_checkM$ID %>% {gsub("\\.fa$", "", .)}
+if (quality_method == "checkm_checkm2") {
+  Ref_checkM = read.csv(checkM, sep = ',', quote='', header = T, check.names=FALSE) %>%
+    {.[,c(1:4)]}
+  colnames(Ref_checkM)=c(
+    'ID', 'Completeness1','Contamination1','strain_heterogeneity'
+  )
+  Ref_checkM$ID = Ref_checkM$ID %>% {gsub("\\.fna$", "", .)}
+  Ref_checkM$ID = Ref_checkM$ID %>% {gsub("\\.faa$", "", .)}
+  Ref_checkM$ID = Ref_checkM$ID %>% {gsub("\\.fa$", "", .)}
+} else {
+  Ref_checkM = data.frame(
+    ID = character(), Completeness1 = numeric(),
+    Contamination1 = numeric(), strain_heterogeneity = numeric()
+  )
+}
 
 ########### genome_stat & protein_stat ########
 Ref_genome_stat = read.csv(genome_stat, sep = '\t', quote='', header = T, check.names=FALSE)

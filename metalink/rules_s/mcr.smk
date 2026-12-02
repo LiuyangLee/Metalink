@@ -18,6 +18,7 @@ taxid_fun_path = config["Directory"]["database"]["taxid_fun_path"]
 KO_length_ref_path = config["Directory"]["script"]["KO_length_ref_path"]
 MAGs_taxonomy_classify_method = config["Params_m_sample"]["02_taxonomy"]["MAGs_taxonomy_classify_method"]
 MAGs_function_classify_method = config["Params_m_sample"]["08_function"]["MAGs_function_classify_method"]
+gene_depth_source = config["Params_b_sample"]["09_gene_depth"]["gene_depth_source"]
 contigs_taxonomy_classify_method = config["Params_c_sample"]["01_taxonomy"]["contigs_taxonomy_classify_method"]
 contigs_function_classify_method = config["Params_c_sample"]["02_function"]["contigs_function_classify_method"]
 
@@ -323,6 +324,8 @@ rule mcr_sample_05_merge_tax_fun_depth:
         reads_ffn_length = path + 'results/mcr-sample/02_FragGeneScanRs/{sample}_unmapped_s.ffn_length.gz',
         reads_length = path + 'results/b-sample/01_trim_stats/{sample}_trimmed_s.fastq.stats',
         reads_fun_mk = path + 'markers/mcr-sample/04_function/classify_done/{sample}.mk',
+        bin_orf_depth = path + 'results/b-sample/08_gather_bin_high_quality/bin_orf_depth/{sample}' if gene_depth_source == "orf" else [],
+        contigs_orf_depth = path + 'results/b-sample/07_contigs/contigs_orf_depth/{sample}' if gene_depth_source == "orf" else [],
     output:
         summary_Tax = path + 'results/mcr-sample/05_merge_tax_fun_depth/summary/{sample}.summary_Tax.tsv',
         summary_ORF_KO = path + 'results/mcr-sample/05_merge_tax_fun_depth/summary/{sample}.summary_ORF_KO.tsv',
@@ -349,6 +352,7 @@ rule mcr_sample_05_merge_tax_fun_depth:
         contigs_fun_detail = path + 'results/c-sample/02_function/' + contigs_function_classify_method + '/annotations/{sample}.' + contigs_function_classify_method + '.annotations.gz',
         reads_fun_detail = path + 'results/mcr-sample/04_function/' + reads_function_classify_method + '/{sample}.' + reads_function_classify_method + '.annotations.gz',
         merge_detail = path + 'results/mcr-sample/05_merge_tax_fun_depth/detail_for_each_seq/{sample}.detail_for_each_seq.tsv',
+        quality_method = config["Params_b_sample"]["06_bin_checkm"].get("quality_method", "checkm2"),
         MAGs_min_completeness1 = config["Params_mcr_sample"]["05_merge_tax_fun_depth"]["MAGs_min_completeness1"],
         MAGs_max_contamination1 = config["Params_mcr_sample"]["05_merge_tax_fun_depth"]["MAGs_max_contamination1"],
         MAGs_min_completeness2 = config["Params_mcr_sample"]["05_merge_tax_fun_depth"]["MAGs_min_completeness2"],
@@ -363,6 +367,8 @@ rule mcr_sample_05_merge_tax_fun_depth:
         CAMI_format_output = config["Params_mcr_sample"]["05_merge_tax_fun_depth"]["CAMI_format_output"],
         output_detail = config["Params_mcr_sample"]["05_merge_tax_fun_depth"]["output_detail"],
         reads_fna_length_arg = lambda wc: f'--in_read_fna_length {path}results/mcr-sample/02_FragGeneScanRs/{wc.sample}_unmapped_s.fna_length.gz' if READ_TYPE in _long_read_types else '',
+        mMAG_orf_depth_arg = lambda wc: f"--in_mMAG_orf_depth {path}results/b-sample/08_gather_bin_high_quality/bin_orf_depth/{wc.sample}" if gene_depth_source == "orf" else "",
+        contig_orf_depth_arg = lambda wc: f"--in_contig_orf_depth {path}results/b-sample/07_contigs/contigs_orf_depth/{wc.sample}" if gene_depth_source == "orf" else "",
     threads: config["Params_mcr_sample"]["05_merge_tax_fun_depth"]["threads"]
     conda:
         config["conda_envs"]["metalink-main"]
@@ -399,6 +405,7 @@ rule mcr_sample_05_merge_tax_fun_depth:
             echo "Filtering mMAGs for {wildcards.sample}" >> {log}
             Rscript {Dir_script_metalink}/MAGs_m_quality_filter.cmd.R \
                 --MAGs_taxonomy_classify_method {params.MAGs_taxonomy_classify_method} \
+                --quality_method {params.quality_method} \
                 --in_MAGs_tax_detail {input.MAGs_tax_detail} \
                 --MAGs_min_completeness1 {params.MAGs_min_completeness1} \
                 --MAGs_max_contamination1 {params.MAGs_max_contamination1} \
@@ -423,6 +430,7 @@ rule mcr_sample_05_merge_tax_fun_depth:
             echo "No MAGs and reads, but contigs present; running c mode." >> {log}
 
             Rscript {Dir_script_metalink}/combine_taxonomy_function_depth.c.cmd.R \
+                {params.contig_orf_depth_arg} \
                 --in_taxid_tax {params.taxid_tax} \
                 --in_taxid_fun {params.taxid_fun} \
                 --contigs_taxonomy_classify_method {params.contigs_taxonomy_classify_method} \
@@ -494,6 +502,7 @@ rule mcr_sample_05_merge_tax_fun_depth:
         elif [ -n "$mMAGs_miss" ] && [ -z "$reads_miss" ] && [ -z "$contigs_miss" ]; then
             echo "No MAGs, but reads and contigs present; running cr mode." >> {log}
             Rscript {Dir_script_metalink}/combine_taxonomy_function_depth.cr.cmd.R \
+                {params.contig_orf_depth_arg} \
                 --in_taxid_tax {params.taxid_tax} \
                 --in_taxid_fun {params.taxid_fun} \
                 --in_KO_length_ref {params.in_KO_length_ref} \
@@ -537,6 +546,8 @@ rule mcr_sample_05_merge_tax_fun_depth:
         elif [ -z "$mMAGs_miss" ] && [ -z "$contigs_miss" ] && [ -n "$reads_miss" ]; then
             echo "MAGs and contigs present, reads missing; running mc mode." >> {log}
             Rscript {Dir_script_metalink}/combine_taxonomy_function_depth.mc.cmd.R \
+                {params.mMAG_orf_depth_arg} \
+                {params.contig_orf_depth_arg} \
                 --in_taxid_tax {params.taxid_tax} \
                 --in_taxid_fun {params.taxid_fun} \
                 --MAGs_taxonomy_classify_method {params.MAGs_taxonomy_classify_method} \
@@ -578,6 +589,8 @@ rule mcr_sample_05_merge_tax_fun_depth:
         elif [ -z "$mMAGs_miss" ] && [ -z "$contigs_miss" ] && [ -z "$reads_miss" ]; then
             echo "All inputs present; running mcr mode." >> {log}
             Rscript {Dir_script_metalink}/combine_taxonomy_function_depth.mcr.cmd.R \
+                {params.mMAG_orf_depth_arg} \
+                {params.contig_orf_depth_arg} \
                 --in_taxid_tax {params.taxid_tax} \
                 --in_taxid_fun {params.taxid_fun} \
                 --in_KO_length_ref {params.in_KO_length_ref} \

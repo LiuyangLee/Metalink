@@ -1,5 +1,10 @@
 #!/usr/bin/env python3
-# metalink modified version
+# SPDX-FileCopyrightText: 2022 Zhichao Zhou
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Based on ViWrap: https://github.com/AnantharamanLab/ViWrap
+# Metalink modifications (2026):
+# - Updated visualization inputs to the vMAG summary schema.
+# - Added phylum/family abundance summaries and guarded KO summaries against zero totals.
 import sys
 import os
 import argparse
@@ -9,7 +14,7 @@ from datetime import datetime
 from pathlib import Path
 from glob import glob
 import shutil
-# modified from ViWrap
+
 
 try:
     import warnings

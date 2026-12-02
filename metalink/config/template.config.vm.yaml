@@ -52,6 +52,7 @@ Params_b_sample:
     extra_args: ""
     # extra_args: "--custom-flag"   # user-supplied extra metaWRAP bin_refinement
   06_bin_checkm:
+    quality_method: "checkm2"  # checkm2 / checkm_checkm2
     threads: 8
     min_completeness: 50
     max_contamination: 10
@@ -59,7 +60,9 @@ Params_b_sample:
     min_quality_score: 50
   07_contigs_depth:
     threads: 8
+    method: trimmed_mean
     min_read_percent_identity: 95
+    min_read_aligned_length: 45
     contig_end_exclusion: 75
     min_contig_length: 300
     extra_args: ""
@@ -68,6 +71,10 @@ Params_b_sample:
     threads: 8
     extra_args: ""
     # extra_args: "--custom-flag"   # user-supplied extra prodigal for MAGs
+  09_gene_depth:
+    gene_depth_source: contig
+    min_read_percent_identity: 95
+    min_read_aligned_length: 45
 
 Params_b_project:
   01_cat_raw_stats:
@@ -149,10 +156,6 @@ Params_v_project:
     threads: 60
 
 Params_m_sample:
-  01_checkm2:
-    threads: 8
-    extra_args: ""
-    # extra_args: "--custom-flag"   # user-supplied extra checkm2 predict
   02_taxonomy:
     threads: 8
     MAGs_taxonomy_classify_method: "gtdbtk" #BAT

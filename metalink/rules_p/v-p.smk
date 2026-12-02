@@ -500,6 +500,7 @@ rule v_project_10_summary_none:
         mk_10 = expand(path + 'markers/v-sample/10_summary/{sample}.mk', sample=SAMPLE_INDEX),
     output:
         mk = path + 'markers/v-project/10_summary/none/{project}.mk',
+        Virus_annotation_results = path + 'results/v-project/10_summary/none/{project}/Virus_annotation_results.tsv',
     params:
         indir_iphop = lambda wc: _v_project_07_iphop_get_outdir(wc) + 'results/',
         outdir_summary = path + 'results/v-project/10_summary/none/{project}/',
@@ -641,6 +642,7 @@ rule v_project_10_summary_auto_drep99:
         mk_10 = expand(path + 'markers/v-sample/10_summary/{sample}.mk', sample=SAMPLE_INDEX),
     output:
         mk = path + 'markers/v-project/10_summary/auto_drep99/{project}.mk',
+        Virus_annotation_results = path + 'results/v-project/10_summary/auto_drep99/{project}/Virus_annotation_results.tsv',
     params:
         indir_iphop = lambda wc: _v_project_07_iphop_get_outdir(wc) + 'results/',
         outdir_summary = path + 'results/v-project/10_summary/auto_drep99/{project}/',
@@ -782,6 +784,7 @@ rule v_project_10_summary_auto_drep95:
         mk_10 = expand(path + 'markers/v-sample/10_summary/{sample}.mk', sample=SAMPLE_INDEX),
     output:
         mk = path + 'markers/v-project/10_summary/auto_drep95/{project}.mk',
+        Virus_annotation_results = path + 'results/v-project/10_summary/auto_drep95/{project}/Virus_annotation_results.tsv',
     params:
         indir_iphop = lambda wc: _v_project_07_iphop_get_outdir(wc) + 'results/',
         outdir_summary = path + 'results/v-project/10_summary/auto_drep95/{project}/',
@@ -923,6 +926,7 @@ rule v_project_10_summary_custom:
         mk_10 = expand(path + 'markers/v-sample/10_summary/{sample}.mk', sample=SAMPLE_INDEX),
     output:
         mk = path + 'markers/v-project/10_summary/custom/{project}.mk',
+        Virus_annotation_results = path + 'results/v-project/10_summary/custom/{project}/Virus_annotation_results.tsv',
     params:
         indir_iphop = lambda wc: _v_project_07_iphop_get_outdir(wc) + 'results/',
         outdir_summary = path + 'results/v-project/10_summary/custom/{project}/',

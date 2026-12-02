@@ -1,5 +1,11 @@
 #!/usr/bin/env python3
-# metalink modified version
+# SPDX-FileCopyrightText: 2022 Zhichao Zhou
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Based on ViWrap: https://github.com/AnantharamanLab/ViWrap
+# Metalink modifications (2026):
+# - Added GTDB-style taxonomy, cluster/CoverM abundance, and species-level summaries.
+# - Added contig ID cleanup, ORF coordinates, and column-aligned geNomad annotation merging.
+# - Made iPHoP result combination and empty-result handling more robust.
 import sys
 import os
 import argparse
@@ -9,7 +15,7 @@ from datetime import datetime
 from pathlib import Path
 from glob import glob
 import shutil
-# modified from ViWrap
+
 
 try:
     import warnings
@@ -67,7 +73,7 @@ def clean_contig(s: str, A: str) -> str:
 
 def merge_faa4_into_annotation(annotation_tsv: str, faa_file: str):
     pat = re.compile(r'^>([^\s#]+)\s.*#\s*(\d+)\s*#\s*(\d+)\s*#\s*([-+]?1)')
-    faa4 = {}                       # seqid -> (start, end, strand)
+    faa4 = {}
     with open(faa_file) as fh:
         for line in fh:
             if line.startswith('>'):
@@ -75,19 +81,31 @@ def merge_faa4_into_annotation(annotation_tsv: str, faa_file: str):
                 if m:
                     seqid, s, e, st = m.groups()
                     faa4[seqid] = (s, e, st)
-    tmp = annotation_tsv + '.tmp'
-    with open(annotation_tsv) as fin, open(tmp, 'w') as fout:
-        header = fin.readline().rstrip('\n')
-        fout.write(f'{header}\tORF start\tORF end\tORF strand\n')
-        for line in fin:
+    with open(annotation_tsv) as fin:
+        header = fin.readline().rstrip('\n').split('\t')
+        idx = {name: i for i, name in enumerate(header)}
+        for column in ('viral genome', 'protein', 'scaffold'):
+            if column not in idx:
+                raise ValueError(f'{annotation_tsv}: missing required column: {column}')
+        rows = []
+        for line_number, line in enumerate(fin, 2):
             row = line.rstrip('\n').split('\t')
-            genome = row[0]
-            for idx in (1, 2):
-                if idx < len(row):
-                    row[idx] = clean_contig(row[idx], genome)
-            seqid = row[1]
+            if len(row) != len(header):
+                raise ValueError(
+                    f'{annotation_tsv}:{line_number}: expected {len(header)} columns, '
+                    f'found {len(row)}'
+                )
+            rows.append(row)
+    tmp = annotation_tsv + '.tmp'
+    with open(tmp, 'w') as fout:
+        fout.write('\t'.join(header + ['ORF start', 'ORF end', 'ORF strand']) + '\n')
+        for row in rows:
+            genome = row[idx['viral genome']]
+            for column in ('protein', 'scaffold'):
+                row[idx[column]] = clean_contig(row[idx[column]], genome)
+            seqid = row[idx['protein']]
             s, e, st = faa4.get(seqid, ('', '', ''))
-            fout.write('\t'.join(row) + f'\t{s}\t{e}\t{st}\n')
+            fout.write('\t'.join(row + [s, e, st]) + '\n')
     os.replace(tmp, annotation_tsv)
 
 def combine_iphop_results(args, combined_host_pred_to_genome_result, combined_host_pred_to_genus_result):
@@ -268,17 +286,25 @@ def get_virus_genome_annotation_result(args):
 
         ## Store the geNomad-self annotating result
         annotation_result_file2 = os.path.join(args['genomad_outdir'], f"{Path(args['input_metagenome']).stem}_annotate/{Path(args['input_metagenome']).stem}_genes.tsv")
-        annotation_result_header = annotation_result_header + "\tgeNomad marker\tgeNomad evalue\tgeNomad score\tgeNomad marker annotation\tgeNomad marker annotation description"
+        genomad_columns = ['geNomad marker', 'geNomad evalue', 'geNomad score', 'geNomad marker annotation', 'geNomad marker annotation description']
+        base_width = len(annotation_result_header.split('\t'))
+        annotation_result_header = '\t'.join([annotation_result_header] + genomad_columns)
         with open (annotation_result_file2, 'r') as lines:
             for line in lines:
                 line = line.rstrip('\n')
                 if not line.startswith('gene'):
                     tmp = line.split('\t')
-                    protein, geNomad_marker, geNomad_evalue, geNomad_score, geNomad_marker_annotation, geNomad_marker_annotation_description = tmp[0], tmp[8], tmp[9], tmp[10], tmp[18], tmp[19]
+                    protein = tmp[0]
+                    geonomad_values = [tmp[8], tmp[9], tmp[10], tmp[18], tmp[19]]
                     if protein in annotation_result:
-                        annotation_result[protein].extend([geNomad_marker, geNomad_evalue, geNomad_score, geNomad_marker_annotation, geNomad_marker_annotation_description])
+                        annotation_result[protein][base_width:] = geonomad_values
                     else:
-                        annotation_result[protein] = ['' for _ in range(18)] + [geNomad_marker, geNomad_evalue, geNomad_score, geNomad_marker_annotation, geNomad_marker_annotation_description]
+                        annotation_result[protein] = ['' for _ in range(base_width)] + geonomad_values
+        for protein, items in annotation_result.items():
+            if len(items) == base_width:
+                items.extend(['' for _ in genomad_columns])
+            elif len(items) != base_width + len(genomad_columns):
+                raise ValueError(f'Unexpected annotation column count for {protein}: {len(items)}')
 
         # Step 2 Store gn2long_proteins and long_protein2gn dict
         gn2long_proteins = {} # gn => [long_proteins]

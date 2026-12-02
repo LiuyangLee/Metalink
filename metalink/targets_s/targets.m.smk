@@ -7,7 +7,6 @@ rule m_end_target:
         p_bam_summary = expand(path + 'results/b-project/04_bam_summary/{project}.bam_mapping_summary.tsv', project=PROJECT_INDEX) if RUN_PROJECT_LEVEL else [],
         p_mag_quality = expand(path + 'results/b-project/08_MAG_quality_summary/{project}.MAG_quality_summary.tsv', project=PROJECT_INDEX) if RUN_PROJECT_LEVEL else [],
         p_mk_15 =  expand(path + 'results/b-project/05_gather_project_bin_checkm_stats/{project}/05_checkm_high_quality_bins.csv', project=PROJECT_INDEX) if RUN_PROJECT_LEVEL else [],
-        s_mk_01 = expand(path + 'markers/m-sample/01_checkm2/{sample}.mk', sample=SAMPLE_INDEX),
         s_mk_02 = expand(path + 'markers/m-sample/02_taxonomy/classify_done/{sample}.mk', sample=SAMPLE_INDEX),
         s_mk_05 = expand(path + 'markers/m-sample/05_drep_eachsample_99/{sample}.mk', sample=SAMPLE_INDEX),
         s_mk_06 = expand(path + 'markers/m-sample/06_drep_eachsample_95/{sample}.mk', sample=SAMPLE_INDEX),

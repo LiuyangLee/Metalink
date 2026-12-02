@@ -17,6 +17,7 @@ taxid_tax_path = config["Directory"]["database"]["taxid_tax_path"]
 taxid_fun_path = config["Directory"]["database"]["taxid_fun_path"]
 contigs_taxonomy_classify_method = config["Params_c_sample"]["01_taxonomy"]["contigs_taxonomy_classify_method"]
 contigs_function_classify_method = config["Params_c_sample"]["02_function"]["contigs_function_classify_method"]
+gene_depth_source = config["Params_b_sample"]["09_gene_depth"]["gene_depth_source"]
 
 folder_checks = [
                 path + 'results/',
@@ -36,6 +37,8 @@ rule vc_sample_05_merge_tax_fun_depth:
         contigs_ffn_length = path + 'results/b-sample/07_contigs/contigs_ffn_length/{sample}',
         reads_length = path + 'results/b-sample/01_trim_stats/{sample}_trimmed_1.fastq.stats',
         contigs_ORF_loci = path + 'results/b-sample/07_contigs/contigs_ORF_loci/{sample}',
+        contigs_orf_depth = rules.b_sample_07_contigs_orf_depth.output.orf_depth if gene_depth_source == "orf" else [],
+        viral_orf_depth = rules.v_sample_10_viral_orf_depth.output.orf_depth if gene_depth_source == "orf" else [],
         vMAGs_summar_mk = path + 'markers/v-sample/10_summary/{sample}.mk',
     output:
         summary_Tax = path + 'results/vc-sample/05_merge_tax_fun_depth/summary/{sample}.summary_Tax.tsv',
@@ -69,6 +72,8 @@ rule vc_sample_05_merge_tax_fun_depth:
         out_CAMI_format = path + 'results/vc-sample/05_merge_tax_fun_depth/Taxa_abundance/{sample}.Taxa_abundance.CAMI_format.tsv',
         CAMI_format_output = config["Params_vc_sample"]["05_merge_tax_fun_depth"]["CAMI_format_output"],
         output_detail = config["Params_vc_sample"]["05_merge_tax_fun_depth"]["output_detail"],
+        contig_orf_depth_arg = lambda wc: f"--in_contig_orf_depth {path}results/b-sample/07_contigs/contigs_orf_depth/{wc.sample}" if gene_depth_source == "orf" else "",
+        viral_orf_depth_arg = lambda wc: f"--in_viral_orf_depth {path}results/v-sample/10_summary/{wc.sample}/viral_orf_depth.tsv" if gene_depth_source == "orf" else "",
     threads: config["Params_vc_sample"]["05_merge_tax_fun_depth"]["threads"]
     conda: config["conda_envs"]["metalink-main"]
     log:
@@ -116,6 +121,7 @@ rule vc_sample_05_merge_tax_fun_depth:
         elif [ -n "$vMAGs_miss" ] && [ -z "$contigs_miss" ]; then
             echo "No vMAGs, but contigs present; running contigs-only merge." >> {log}
             Rscript {Dir_script_metalink}/combine_taxonomy_function_depth.c.cmd.R \
+                {params.contig_orf_depth_arg} \
                 --in_taxid_tax {params.taxid_tax} \
                 --in_taxid_fun {params.taxid_fun} \
                 --contigs_taxonomy_classify_method {params.contigs_taxonomy_classify_method} \
@@ -160,6 +166,8 @@ rule vc_sample_05_merge_tax_fun_depth:
                 --in_contig_fun_detail {params.contigs_fun_detail} \
                 --in_contig_ffn_length {input.contigs_ffn_length} \
                 --in_contig_depth {input.contigs_depth} \
+                {params.contig_orf_depth_arg} \
+                {params.viral_orf_depth_arg} \
                 --in_contigs_ORF_loci {input.contigs_ORF_loci} \
                 --in_vMAGs_tax_detail {params.vMAGs_tax_detail_filter} \
                 --in_vMAGs_ffn_length {params.vMAGs_ffn_length} \

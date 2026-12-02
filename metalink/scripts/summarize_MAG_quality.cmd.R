@@ -1,13 +1,13 @@
 #!/usr/bin/env Rscript
 # ==============================================================================
 # summarize_MAG_quality.cmd.R
-# Aggregate per-sample checkm stats into one project-level MAG quality table
+# Aggregate per-sample quality stats into one project-level MAG quality table
 # (one row per MAG) and a completeness-vs-contamination figure with marginal
 # histograms, colored by MIMAG quality tier.
 #
 # Usage:
 #   Rscript summarize_MAG_quality.cmd.R \
-#     --input_dir <dir with per-sample checkm_stats csv files> \
+#     --input_dir <dir with per-sample quality_stats csv files> \
 #     --out_tsv <project>.MAG_quality_summary.tsv \
 #     --out_pdf <project>.MAG_quality_summary.pdf
 # ==============================================================================
@@ -15,7 +15,7 @@ suppressMessages(library(optparse))
 
 option_list <- list(
   make_option("--input_dir", type = "character", default = NULL,
-              help = "directory containing per-sample checkm_stats .csv files"),
+              help = "directory containing per-sample quality_stats .csv files"),
   make_option("--out_tsv", type = "character", default = NULL,
               help = "output summary table (one row per MAG)"),
   make_option("--out_pdf", type = "character", default = NULL,
@@ -25,7 +25,7 @@ opt <- parse_args(OptionParser(option_list = option_list))
 
 files <- list.files(opt$input_dir, pattern = "\\.csv$", full.names = TRUE)
 if (length(files) == 0) {
-  stop(paste0("ERROR: no checkm_stats .csv files found in ", opt$input_dir))
+  stop(paste0("ERROR: no quality_stats .csv files found in ", opt$input_dir))
 }
 
 dfs <- lapply(files, function(f) {
@@ -39,7 +39,7 @@ dfs <- lapply(files, function(f) {
 })
 dfs <- dfs[!vapply(dfs, is.null, logical(1))]
 if (length(dfs) == 0) {
-  stop(paste0("ERROR: all checkm_stats files in ", opt$input_dir, " are empty (no MAGs in any sample)"))
+  stop(paste0("ERROR: all quality_stats files in ", opt$input_dir, " are empty (no MAGs in any sample)"))
 }
 df <- do.call(rbind, dfs)
 df <- df[, c("genome", "sample", "completeness", "contamination",

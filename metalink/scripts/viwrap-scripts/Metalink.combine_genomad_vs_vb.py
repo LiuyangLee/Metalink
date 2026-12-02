@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# SPDX-FileCopyrightText: 2026 Liuyang Li
+# SPDX-License-Identifier: MIT
 # -*- coding: utf-8 -*-
 """
 Metalink.combine_genomad_vs_vb.R

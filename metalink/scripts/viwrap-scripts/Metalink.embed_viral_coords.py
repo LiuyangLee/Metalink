@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# SPDX-FileCopyrightText: 2026 Liuyang Li
+# SPDX-License-Identifier: MIT
 """Embed parent-contig coordinates of VS2/CheckV viral fragments into sequence IDs.
 
 Renames fragment scaffolds produced by the VirSorter2 (+VIBRANT) branch of

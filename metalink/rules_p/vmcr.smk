@@ -18,6 +18,7 @@ taxid_fun_path = config["Directory"]["database"]["taxid_fun_path"]
 KO_length_ref_path = config["Directory"]["script"]["KO_length_ref_path"]
 MAGs_taxonomy_classify_method = config["Params_m_sample"]["02_taxonomy"]["MAGs_taxonomy_classify_method"]
 MAGs_function_classify_method = config["Params_m_sample"]["08_function"]["MAGs_function_classify_method"]
+gene_depth_source = config["Params_b_sample"]["09_gene_depth"]["gene_depth_source"]
 contigs_taxonomy_classify_method = config["Params_c_sample"]["01_taxonomy"]["contigs_taxonomy_classify_method"]
 contigs_function_classify_method = config["Params_c_sample"]["02_function"]["contigs_function_classify_method"]
 
@@ -341,6 +342,9 @@ rule vmcr_sample_05_merge_tax_fun_depth:
         contigs_ORF_loci = path + 'results/b-sample/07_contigs/contigs_ORF_loci/{sample}',
         mags_ORF_loci = path + 'results/b-sample/08_gather_bin_high_quality/bin_ORF_loci/{sample}',
         vMAGs_summar_mk = path + 'markers/v-sample/10_summary/{sample}.mk',
+        bin_orf_depth = path + 'results/b-sample/08_gather_bin_high_quality/bin_orf_depth/{sample}' if gene_depth_source == "orf" else [],
+        contigs_orf_depth = path + 'results/b-sample/07_contigs/contigs_orf_depth/{sample}' if gene_depth_source == "orf" else [],
+        viral_orf_depth = path + 'results/v-sample/10_summary/{sample}/viral_orf_depth.tsv' if gene_depth_source == "orf" else [],
     output:
         summary_Tax = path + 'results/vmcr-sample/05_merge_tax_fun_depth/summary/{sample}.summary_Tax.tsv',
         summary_ORF_KO = path + 'results/vmcr-sample/05_merge_tax_fun_depth/summary/{sample}.summary_ORF_KO.tsv',
@@ -371,6 +375,7 @@ rule vmcr_sample_05_merge_tax_fun_depth:
         vMAGs_contig_length = path + 'results/v-sample/10_summary/{sample}/final_virus.contig_length.txt',
         reads_fun_detail = path + 'results/vmcr-sample/04_function/' + reads_function_classify_method + '/{sample}.' + reads_function_classify_method + '.annotations.gz',
         merge_detail = path + 'results/vmcr-sample/05_merge_tax_fun_depth/detail_for_each_seq/{sample}.detail_for_each_seq.tsv',
+        quality_method = config["Params_b_sample"]["06_bin_checkm"].get("quality_method", "checkm2"),
         MAGs_min_completeness1 = config["Params_vmcr_sample"]["05_merge_tax_fun_depth"]["MAGs_min_completeness1"],
         MAGs_max_contamination1 = config["Params_vmcr_sample"]["05_merge_tax_fun_depth"]["MAGs_max_contamination1"],
         MAGs_min_completeness2 = config["Params_vmcr_sample"]["05_merge_tax_fun_depth"]["MAGs_min_completeness2"],
@@ -387,6 +392,9 @@ rule vmcr_sample_05_merge_tax_fun_depth:
         out_CAMI_format = path + 'results/vmcr-sample/05_merge_tax_fun_depth/Taxa_abundance/{sample}.Taxa_abundance.CAMI_format.tsv',
         CAMI_format_output = config["Params_vmcr_sample"]["05_merge_tax_fun_depth"]["CAMI_format_output"],
         output_detail = config["Params_vmcr_sample"]["05_merge_tax_fun_depth"]["output_detail"],
+        mMAG_orf_depth_arg = lambda wc: f"--in_mMAG_orf_depth {path}results/b-sample/08_gather_bin_high_quality/bin_orf_depth/{wc.sample}" if gene_depth_source == "orf" else "",
+        contig_orf_depth_arg = lambda wc: f"--in_contig_orf_depth {path}results/b-sample/07_contigs/contigs_orf_depth/{wc.sample}" if gene_depth_source == "orf" else "",
+        viral_orf_depth_arg = lambda wc: f"--in_viral_orf_depth {path}results/v-sample/10_summary/{wc.sample}/viral_orf_depth.tsv" if gene_depth_source == "orf" else "",
     threads: config["Params_vmcr_sample"]["05_merge_tax_fun_depth"]["threads"]
     conda: config["conda_envs"]["metalink-main"]
     log:
@@ -422,6 +430,7 @@ rule vmcr_sample_05_merge_tax_fun_depth:
             echo "Filtering mMAGs for {wildcards.sample}" >> {log}
             Rscript {Dir_script_metalink}/MAGs_m_quality_filter.cmd.R \
                 --MAGs_taxonomy_classify_method {params.MAGs_taxonomy_classify_method} \
+                --quality_method {params.quality_method} \
                 --in_MAGs_tax_detail {input.MAGs_tax_detail} \
                 --MAGs_min_completeness1 {params.MAGs_min_completeness1} \
                 --MAGs_max_contamination1 {params.MAGs_max_contamination1} \
@@ -465,6 +474,7 @@ rule vmcr_sample_05_merge_tax_fun_depth:
         elif [ -n "$vMAGs_miss" ] && [ -n "$mMAGs_miss" ] && [ -n "$reads_miss" ] && [ -z "$contigs_miss" ]; then
             echo "No vMAGs, mMAGs and reads, but contigs present; running contigs-only merge." >> {log}
             Rscript {Dir_script_metalink}/combine_taxonomy_function_depth.c.cmd.R \
+                {params.contig_orf_depth_arg} \
                 --in_taxid_tax {params.taxid_tax} \
                 --in_taxid_fun {params.taxid_fun} \
                 --contigs_taxonomy_classify_method {params.contigs_taxonomy_classify_method} \
@@ -537,6 +547,7 @@ rule vmcr_sample_05_merge_tax_fun_depth:
         elif [ -n "$vMAGs_miss" ] && [ -n "$mMAGs_miss" ] && [ -z "$reads_miss" ] && [ -z "$contigs_miss" ]; then
             echo "No vMAGs and mMAGs, but reads and contigs present; running contigs-reads merge." >> {log}
             Rscript {Dir_script_metalink}/combine_taxonomy_function_depth.cr.cmd.R \
+                {params.contig_orf_depth_arg} \
                 --in_taxid_tax {params.taxid_tax} \
                 --in_taxid_fun {params.taxid_fun} \
                 --in_KO_length_ref {params.in_KO_length_ref} \
@@ -580,6 +591,8 @@ rule vmcr_sample_05_merge_tax_fun_depth:
         elif [ -n "$vMAGs_miss" ] && [ -z "$mMAGs_miss" ] && [ -z "$contigs_miss" ] && [ -n "$reads_miss" ]; then
             echo "mMAGs and contigs present, vMAGs and reads missing; running mMAGs-contigs merge." >> {log}
             Rscript {Dir_script_metalink}/combine_taxonomy_function_depth.mc.cmd.R \
+                {params.mMAG_orf_depth_arg} \
+                {params.contig_orf_depth_arg} \
                 --in_taxid_tax {params.taxid_tax} \
                 --in_taxid_fun {params.taxid_fun} \
                 --MAGs_taxonomy_classify_method {params.MAGs_taxonomy_classify_method} \
@@ -622,6 +635,8 @@ rule vmcr_sample_05_merge_tax_fun_depth:
         elif [ -n "$vMAGs_miss" ] && [ -z "$mMAGs_miss" ] && [ -z "$contigs_miss" ] && [ -z "$reads_miss" ]; then
             echo "mMAGs, contigs and reads present, vMAGs missing;; running mMAGs-contigs-reads merge." >> {log}
             Rscript {Dir_script_metalink}/combine_taxonomy_function_depth.mcr.cmd.R \
+                {params.mMAG_orf_depth_arg} \
+                {params.contig_orf_depth_arg} \
                 --in_taxid_tax {params.taxid_tax} \
                 --in_taxid_fun {params.taxid_fun} \
                 --in_KO_length_ref {params.in_KO_length_ref} \
@@ -671,6 +686,8 @@ rule vmcr_sample_05_merge_tax_fun_depth:
         elif [ -z "$vMAGs_miss" ] && [ -n "$mMAGs_miss" ] && [ -n "$reads_miss" ] && [ -z "$contigs_miss" ]; then
             echo "No mMAGs and reads, but vMAGs and contigs present; running vMAGs-contigs merge." >> {log}
             Rscript {Dir_script_metalink}/combine_taxonomy_function_depth.vc.cmd.R \
+                {params.contig_orf_depth_arg} \
+                {params.viral_orf_depth_arg} \
                 --in_taxid_tax {params.taxid_tax} \
                 --in_taxid_fun {params.taxid_fun} \
                 --contigs_taxonomy_classify_method {params.contigs_taxonomy_classify_method} \
@@ -712,6 +729,8 @@ rule vmcr_sample_05_merge_tax_fun_depth:
         elif [ -z "$vMAGs_miss" ] && [ -n "$mMAGs_miss" ] && [ -z "$reads_miss" ] && [ -z "$contigs_miss" ]; then
             echo "No mMAGs, but vMAGs, reads and contigs present; running vMAGs-contigs-reads merge." >> {log}
             Rscript {Dir_script_metalink}/combine_taxonomy_function_depth.vcr.cmd.R \
+                {params.contig_orf_depth_arg} \
+                {params.viral_orf_depth_arg} \
                 --in_taxid_tax {params.taxid_tax} \
                 --in_taxid_fun {params.taxid_fun} \
                 --in_KO_length_ref {params.in_KO_length_ref} \
@@ -760,6 +779,9 @@ rule vmcr_sample_05_merge_tax_fun_depth:
         elif [ -z "$vMAGs_miss" ] && [ -z "$mMAGs_miss" ] && [ -z "$contigs_miss" ] && [ -n "$reads_miss" ]; then
             echo "vMAGs, mMAGs and contigs present, reads missing; running vMAGs-mMAGs-contigs merge." >> {log}
             Rscript {Dir_script_metalink}/combine_taxonomy_function_depth.vmc.cmd.R \
+                {params.mMAG_orf_depth_arg} \
+                {params.contig_orf_depth_arg} \
+                {params.viral_orf_depth_arg} \
                 --in_taxid_tax {params.taxid_tax} \
                 --in_taxid_fun {params.taxid_fun} \
                 --MAGs_taxonomy_classify_method {params.MAGs_taxonomy_classify_method} \
@@ -808,6 +830,9 @@ rule vmcr_sample_05_merge_tax_fun_depth:
         elif [ -z "$vMAGs_miss" ] && [ -z "$mMAGs_miss" ] && [ -z "$contigs_miss" ] && [ -z "$reads_miss" ]; then
             echo "All inputs present; running full vMAGs-mMAGs-contigs-reads merge." >> {log}
             Rscript {Dir_script_metalink}/combine_taxonomy_function_depth.vmcr.cmd.R \
+                {params.mMAG_orf_depth_arg} \
+                {params.contig_orf_depth_arg} \
+                {params.viral_orf_depth_arg} \
                 --in_taxid_tax {params.taxid_tax} \
                 --in_taxid_fun {params.taxid_fun} \
                 --in_KO_length_ref {params.in_KO_length_ref} \
