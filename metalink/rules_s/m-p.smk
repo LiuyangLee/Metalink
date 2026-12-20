@@ -192,10 +192,10 @@ rule m_project_04_summary:
         sample_function_mk = expand(path + 'markers/m-sample/08_function/classify_done/{sample}.mk', sample=SAMPLE_INDEX),
         each_info = expand(path + 'results/m-sample/09_summary/{sample}/mMAG_summary_info.tsv', sample=SAMPLE_INDEX),
         each_MAGs_ffn_length = expand(path + 'results/b-sample/08_gather_bin_high_quality/bin_ffn_length/{sample}', sample=SAMPLE_INDEX),
-        each_MAGs_ORF_loci = expand(path + 'results/b-sample/08_gather_bin_high_quality/bin_ORF_loci/{sample}', sample=SAMPLE_INDEX),
+        each_MAGs_ORF_loci = expand(path + 'results/b-sample/08_gather_bin_high_quality/bin_orf_loci/{sample}', sample=SAMPLE_INDEX),
     output:
         cat_info = path + 'results/m-project/04_summary/{project}/mMAG_summary_info.tsv',
-        ORF_loci = path + 'results/m-project/04_summary/{project}/bin_ORF_loci.gz',
+        ORF_loci = path + 'results/m-project/04_summary/{project}/bin_orf_loci.gz',
     threads: 1
     conda:
         config["conda_envs"]["metalink-main"]
@@ -209,7 +209,7 @@ rule m_project_04_summary:
         MAGs_fun_detail = expand(path + 'results/m-sample/08_function/' + MAGs_function_classify_method + '/annotations/{sample}.' + MAGs_function_classify_method + '.annotations.gz',sample=SAMPLE_INDEX),
         cat_fun_detail = path + 'results/m-project/04_summary/{project}/MAGs_protein.' + MAGs_function_classify_method + '.annotations',
         cat_info_bin_ffn_length = path + 'results/m-project/04_summary/{project}/bin_ffn_length',
-        cat_info_bin_ORF_loci = path + 'results/m-project/04_summary/{project}/bin_ORF_loci',
+        cat_info_bin_orf_loci = path + 'results/m-project/04_summary/{project}/bin_orf_loci',
     priority: 20
     log:
         path + 'logs/m-project/04_summary/{project}.log'
@@ -217,6 +217,20 @@ rule m_project_04_summary:
         path + 'benchmarks/m-project/04_summary/{project}.benchmark'
     shell:
         """
+        has_mags=0
+        for f in {input.each_info}; do
+            if [ -s "$f" ]; then
+                has_mags=1
+            fi
+        done
+        if [ "$has_mags" -eq 0 ]; then
+            echo "[no_mags] {wildcards.project}: no MAG summary records; writing empty project summary and skipping metadata merge." >> {log}
+            mkdir -p $(dirname {output.cat_info}) $(dirname {output.ORF_loci})
+            touch {output.cat_info}
+            printf '' | pigz -p {threads} > {output.ORF_loci}
+            exit 0
+        fi
+
         rm -f "{params.cat_fun_detail}" >{log} 2>&1
         if [ "{params.MAGs_function_classify_method}" = "emapper" ]; then
             #######  emapper
@@ -268,23 +282,23 @@ rule m_project_04_summary:
 
         pigz -p {threads} -r -f {params.cat_info_bin_ffn_length} 2>> {log}
 
-        #######  bin_ORF_loci
-        rm -f "{params.cat_info_bin_ORF_loci}" >>{log} 2>&1
+        #######  bin_orf_loci
+        rm -f "{params.cat_info_bin_orf_loci}" >>{log} 2>&1
         first=true
         for f in {input.each_MAGs_ORF_loci}; do
             if [ -s "$f" ]; then
                 if $first; then
-                    cat "$f" >> "{params.cat_info_bin_ORF_loci}"
+                    cat "$f" >> "{params.cat_info_bin_orf_loci}"
                     first=false
                 else
-                    tail -n +2 "$f" >> "{params.cat_info_bin_ORF_loci}"
+                    tail -n +2 "$f" >> "{params.cat_info_bin_orf_loci}"
                 fi
             else
-                echo "[WARN] Skip invalid or empty bin_ORF_loci file: '$f'" >> {log}
+                echo "[WARN] Skip invalid or empty bin_orf_loci file: '$f'" >> {log}
             fi
         done 2>> {log}
 
-        pigz -p {threads} -r -f {params.cat_info_bin_ORF_loci} 2>> {log}
+        pigz -p {threads} -r -f {params.cat_info_bin_orf_loci} 2>> {log}
 
         #######  mMAG_summary_info
         rm -f "{params.cat_info}" >>{log} 2>&1

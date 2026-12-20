@@ -161,7 +161,7 @@ for each_folder in input_bin_folder_list:
     for each_bin in each_folder_bins:
         bin_file_name, bin_file_ext = os.path.splitext(each_bin)
         each_bin_content = SeqIO.parse('%s/%s/%s' % (wd, each_folder, each_bin), 'fasta')
-        new = open('%s/%s/%s_new/%s_%s.fasta' % (wd, output_folder, each_folder, each_folder, bin_file_name), 'w')
+        new = open('%s/%s/%s_new/%s-%s.fasta' % (wd, output_folder, each_folder, each_folder, bin_file_name), 'w')
         for each_contig in each_bin_content:
             each_contig_new_id = '%s%s%s%s%s' % (each_folder, separator, bin_file_name, separator, each_contig.id)
             each_contig.id = each_contig_new_id

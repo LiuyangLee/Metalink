@@ -85,7 +85,7 @@ option_list <- list(
   make_option("--out_CAMI_format", type="character", default=NULL,
               help="Output file path for CAMI format (only used when --CAMI_format_output is set)"),
   make_option("--output_detail", type="character", default="FALSE",
-              help="Whether to output the detail file (default: TRUE)"),
+              help="Whether to output the detail file (default: FALSE)"),
   make_option("--out_mode_flag", type="character", default=NULL,
               help="Output file path to write the execution mode flag (default: NULL)")
 )

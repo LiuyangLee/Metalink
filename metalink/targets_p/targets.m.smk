@@ -32,4 +32,3 @@ rule m_end_target:
         s_mk_12 = expand(path + 'markers/m-sample/12_delete_drep_data/{sample}.mk', sample=SAMPLE_INDEX) if not keep_intermediate('drep_data') else [],
         p_mk_16 = expand(path + 'markers/m-project/12_delete_drep_data/{project}.mk', project=PROJECT_INDEX) if RUN_PROJECT_LEVEL and not keep_intermediate('drep_data') else [],
         s_b_mk_03 = expand(path + 'markers/b-sample/03_delete_assembly_intermediate/{sample}.mk', sample=SAMPLE_INDEX) if config.get('skip_level', 0) < 2 and not keep_intermediate('assembly') else [],
-        s_mk_15 = expand(path + 'markers/b-sample/12_delete_metawrap_work_files/{sample}.mk', sample=SAMPLE_INDEX) if config.get('skip_level', 0) < 3 and not keep_intermediate('assembly') else [],

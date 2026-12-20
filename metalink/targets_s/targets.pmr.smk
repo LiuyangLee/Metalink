@@ -3,6 +3,12 @@
 #   v  : p+vMAG+r   -> b(no binning) + v-s + v-p + pmr_v chain
 #   vm : p+vMAG+mMAG+r -> b(binning) + v-s + v-p + m-s/m-p + pmr_vm chain
 _MAGS = config.get('mags', 'm')
+_PMR_DEPTH_PREFIX = '03_aemb' if pmr_depth_source == 'aemb' else '03_coverm'
+_PMR_M_MAGS_DEPTH = path + 'results/pmr_m-sample/' + _PMR_DEPTH_PREFIX + '_MAGs/{project}/{sample}.tsv'
+_PMR_M_CONTIGS_DEPTH = path + 'results/pmr_m-sample/' + _PMR_DEPTH_PREFIX + '_contigs/{project}/{sample}.tsv'
+_PMR_V_MAGS_DEPTH = path + 'results/pmr_v-sample/' + _PMR_DEPTH_PREFIX + '_MAGs/{project}/{sample}.tsv'
+_PMR_V_CONTIGS_DEPTH = path + 'results/pmr_v-sample/' + _PMR_DEPTH_PREFIX + '_contigs/{project}/{sample}.tsv'
+_PMR_VM_CONTIGS_DEPTH = path + 'results/pmr_vm-sample/' + _PMR_DEPTH_PREFIX + '_contigs/{project}/{sample}.tsv'
 
 rule pmr_end_target:
     input:
@@ -15,7 +21,7 @@ rule pmr_end_target:
         p_mk_15 =  expand(path + 'results/b-project/05_gather_project_bin_checkm_stats/{project}/05_checkm_high_quality_bins.csv', project=PROJECT_INDEX) if RUN_PROJECT_LEVEL and _MAGS in ('m', 'vm') else [],
         # ---- m chain (--mags m): pmr_m-sample / pmr_m-project products ----
         p_species_table = expand(path + 'results/pmr_m-project/04_summary/{project}/mMAG_species_abundance_matrix.tsv', project=PROJECT_INDEX) if RUN_PROJECT_LEVEL and _MAGS == 'm' else [],
-        p_03_coverm_contigs = expand(path + 'results/pmr_m-sample/03_coverm_contigs/{project}/{sample}.tsv', project=PROJECT_INDEX, sample=SAMPLE_INDEX) if _MAGS == 'm' else [],
+        p_03_coverm_contigs = expand(_PMR_M_CONTIGS_DEPTH, project=PROJECT_INDEX, sample=SAMPLE_INDEX) if _MAGS == 'm' else [],
         s_merge_05 = expand(path + 'results/pmr_m-sample/05_merge_tax_fun_depth/{project}/KO_Taxa_RelativeAbundance/{sample}.KO_Taxa_RelativeAbundance.Taxa.tsv', project=PROJECT_INDEX, sample=SAMPLE_INDEX) if _MAGS == 'm' else [],
         s_mc_05 = expand(path + 'markers/pmr_m-sample/05_visualize/{project}/{sample}.mk', project=PROJECT_INDEX, sample=SAMPLE_INDEX) if _MAGS == 'm' else [],
         s_mc_06 = expand(path + 'markers/pmr_m-sample/06_module_completeness/{project}/{sample}.{rank}.mk',project=PROJECT_INDEX, rank=RANKS, sample=SAMPLE_INDEX) if _MAGS == 'm' else [],
@@ -28,11 +34,11 @@ rule pmr_end_target:
         p_out_long_mc = expand(path + 'results/pmr_m-project/05_merge_tax_KO_depth/{project}/{rank}.mean.long.tsv',rank=RANKS, project=PROJECT_INDEX) if RUN_PROJECT_LEVEL and _MAGS == 'm' else [],
         p_out_long_Module_RelativeAbundance = expand(path + 'results/pmr_m-project/05_merge_tax_Module_RelativeAbundance/{project}/{rank}.mean.long.tsv',rank=RANKS, project=PROJECT_INDEX) if RUN_PROJECT_LEVEL and _MAGS == 'm' else [],
         p_out_long_Module_SumCoverage = expand(path + 'results/pmr_m-project/05_merge_tax_Module_SumCoverage/{project}/{rank}.mean.long.tsv',rank=RANKS, project=PROJECT_INDEX) if RUN_PROJECT_LEVEL and _MAGS == 'm' else [],
-        p_bam_summary = expand(path + 'results/pmr_m-project/04_bam_summary/{project}.bam_mapping_summary.tsv', project=PROJECT_INDEX) if RUN_PROJECT_LEVEL and _MAGS == 'm' else [],
+        p_bam_summary = expand(path + 'results/pmr_m-project/04_bam_summary/{project}.bam_mapping_summary.tsv', project=PROJECT_INDEX) if RUN_PROJECT_LEVEL and _MAGS == 'm' and pmr_depth_source == 'bam' else [],
         p_mag_quality = expand(path + 'results/b-project/08_MAG_quality_summary/{project}.MAG_quality_summary.tsv', project=PROJECT_INDEX) if RUN_PROJECT_LEVEL and _MAGS == 'm' else [],
         # ---- v chain (--mags v): pmr_v-sample / pmr_v-project products ----
-        v_cm_03 = expand(path + 'results/pmr_v-sample/03_coverm_MAGs/{project}/{sample}.tsv', project=PROJECT_INDEX, sample=SAMPLE_INDEX) if _MAGS == 'v' else [],
-        v_03_coverm_contigs = expand(path + 'results/pmr_v-sample/03_coverm_contigs/{project}/{sample}.tsv', project=PROJECT_INDEX, sample=SAMPLE_INDEX) if _MAGS == 'v' else [],
+        v_cm_03 = expand(_PMR_V_MAGS_DEPTH, project=PROJECT_INDEX, sample=SAMPLE_INDEX) if _MAGS == 'v' else [],
+        v_03_coverm_contigs = expand(_PMR_V_CONTIGS_DEPTH, project=PROJECT_INDEX, sample=SAMPLE_INDEX) if _MAGS == 'v' else [],
         v_merge_05 = expand(path + 'results/pmr_v-sample/05_merge_tax_fun_depth/{project}/KO_Taxa_RelativeAbundance/{sample}.KO_Taxa_RelativeAbundance.Taxa.tsv', project=PROJECT_INDEX, sample=SAMPLE_INDEX) if _MAGS == 'v' else [],
         v_mc_05 = expand(path + 'markers/pmr_v-sample/05_visualize/{project}/{sample}.mk', project=PROJECT_INDEX, sample=SAMPLE_INDEX) if _MAGS == 'v' else [],
         v_mc_06 = expand(path + 'markers/pmr_v-sample/06_module_completeness/{project}/{sample}.{rank}.mk',project=PROJECT_INDEX, rank=RANKS, sample=SAMPLE_INDEX) if _MAGS == 'v' else [],
@@ -46,10 +52,10 @@ rule pmr_end_target:
         v_out_long_mc = expand(path + 'results/pmr_v-project/05_merge_tax_KO_depth/{project}/{rank}.mean.long.tsv',rank=RANKS, project=PROJECT_INDEX) if RUN_PROJECT_LEVEL and _MAGS == 'v' else [],
         v_out_long_Module_RelativeAbundance = expand(path + 'results/pmr_v-project/05_merge_tax_Module_RelativeAbundance/{project}/{rank}.mean.long.tsv',rank=RANKS, project=PROJECT_INDEX) if RUN_PROJECT_LEVEL and _MAGS == 'v' else [],
         v_out_long_Module_SumCoverage = expand(path + 'results/pmr_v-project/05_merge_tax_Module_SumCoverage/{project}/{rank}.mean.long.tsv',rank=RANKS, project=PROJECT_INDEX) if RUN_PROJECT_LEVEL and _MAGS == 'v' else [],
-        v_bam_summary = expand(path + 'results/pmr_v-project/04_bam_summary/{project}.bam_mapping_summary.tsv', project=PROJECT_INDEX) if RUN_PROJECT_LEVEL and _MAGS == 'v' else [],
+        v_bam_summary = expand(path + 'results/pmr_v-project/04_bam_summary/{project}.bam_mapping_summary.tsv', project=PROJECT_INDEX) if RUN_PROJECT_LEVEL and _MAGS == 'v' and pmr_depth_source == 'bam' else [],
         # ---- vm chain (--mags vm): pmr_vm-sample / pmr_vm-project products ----
         vm_species_table = expand(path + 'results/pmr_vm-project/04_summary/{project}/mMAG_vMAG_species_abundance_matrix.tsv', project=PROJECT_INDEX) if RUN_PROJECT_LEVEL and _MAGS == 'vm' else [],
-        vm_03_coverm_contigs = expand(path + 'results/pmr_vm-sample/03_coverm_contigs/{project}/{sample}.tsv', project=PROJECT_INDEX, sample=SAMPLE_INDEX) if _MAGS == 'vm' else [],
+        vm_03_coverm_contigs = expand(_PMR_VM_CONTIGS_DEPTH, project=PROJECT_INDEX, sample=SAMPLE_INDEX) if _MAGS == 'vm' else [],
         vm_merge_05 = expand(path + 'results/pmr_vm-sample/05_merge_tax_fun_depth/{project}/KO_Taxa_RelativeAbundance/{sample}.KO_Taxa_RelativeAbundance.Taxa.tsv', project=PROJECT_INDEX, sample=SAMPLE_INDEX) if _MAGS == 'vm' else [],
         vm_mc_05 = expand(path + 'markers/pmr_vm-sample/05_visualize/{project}/{sample}.mk', project=PROJECT_INDEX, sample=SAMPLE_INDEX) if _MAGS == 'vm' else [],
         vm_mc_06 = expand(path + 'markers/pmr_vm-sample/06_module_completeness/{project}/{sample}.{rank}.mk',project=PROJECT_INDEX, rank=RANKS, sample=SAMPLE_INDEX) if _MAGS == 'vm' else [],
@@ -62,7 +68,7 @@ rule pmr_end_target:
         vm_out_long_mc = expand(path + 'results/pmr_vm-project/05_merge_tax_KO_depth/{project}/{rank}.mean.long.tsv',rank=RANKS, project=PROJECT_INDEX) if RUN_PROJECT_LEVEL and _MAGS == 'vm' else [],
         vm_out_long_Module_RelativeAbundance = expand(path + 'results/pmr_vm-project/05_merge_tax_Module_RelativeAbundance/{project}/{rank}.mean.long.tsv',rank=RANKS, project=PROJECT_INDEX) if RUN_PROJECT_LEVEL and _MAGS == 'vm' else [],
         vm_out_long_Module_SumCoverage = expand(path + 'results/pmr_vm-project/05_merge_tax_Module_SumCoverage/{project}/{rank}.mean.long.tsv',rank=RANKS, project=PROJECT_INDEX) if RUN_PROJECT_LEVEL and _MAGS == 'vm' else [],
-        vm_bam_summary = expand(path + 'results/pmr_vm-project/04_bam_summary/{project}.bam_mapping_summary.tsv', project=PROJECT_INDEX) if RUN_PROJECT_LEVEL and _MAGS == 'vm' else [],
+        vm_bam_summary = expand(path + 'results/pmr_vm-project/04_bam_summary/{project}.bam_mapping_summary.tsv', project=PROJECT_INDEX) if RUN_PROJECT_LEVEL and _MAGS == 'vm' and pmr_depth_source == 'bam' else [],
         vm_mag_quality = expand(path + 'results/b-project/08_MAG_quality_summary/{project}.MAG_quality_summary.tsv', project=PROJECT_INDEX) if RUN_PROJECT_LEVEL and _MAGS == 'vm' else [],
         # ---- v-p products (--mags v/vm): pure project-level vMAG chain ----
         p_vc_01 = expand(path + 'results/v-project/06_vclust/{project}/clusters.tsv', project=PROJECT_INDEX) if RUN_PROJECT_LEVEL and _MAGS in ('v', 'vm') else [],
@@ -74,9 +80,8 @@ rule pmr_end_target:
         p_m_mk_drep95 = expand(path + 'markers/m-project/01_drep_project_95/{project}.mk', project=PROJECT_INDEX) if RUN_PROJECT_LEVEL and _MAGS == 'vm' else [],
         p_m_cat_info = expand(path + 'results/m-project/04_summary/{project}/mMAG_summary_info.tsv', project=PROJECT_INDEX) if RUN_PROJECT_LEVEL and _MAGS == 'vm' else [],
         # ---- keep_intermediate cleanup (conditioned by chain ownership) ----
-        # metawrap binning intermediates: only m/vm run binning
+        # base mapping BAM: only m/vm run binning
         s_mk_10 = expand(path + 'markers/b-sample/10_delete_metawrap_bam/{sample}.mk', sample=SAMPLE_INDEX) if _MAGS in ('m', 'vm') and not keep_intermediate('bam') else [],
-        s_mk_15 = expand(path + 'markers/b-sample/12_delete_metawrap_work_files/{sample}.mk', sample=SAMPLE_INDEX) if _MAGS in ('m', 'vm') and config.get('skip_level', 0) < 3 and not keep_intermediate('assembly') else [],
         # m dRep intermediates: only m/vm run the m chain
         s_mk_12 = expand(path + 'markers/m-sample/12_delete_drep_data/{sample}.mk', sample=SAMPLE_INDEX) if _MAGS in ('m', 'vm') and not keep_intermediate('drep_data') else [],
         p_mk_16 = expand(path + 'markers/m-project/12_delete_drep_data/{project}.mk', project=PROJECT_INDEX) if RUN_PROJECT_LEVEL and _MAGS in ('m', 'vm') and not keep_intermediate('drep_data') else [],
@@ -84,9 +89,9 @@ rule pmr_end_target:
         s_mk_13 = expand(path + 'markers/v-sample/12_delete_bam/{sample}.mk', sample=SAMPLE_INDEX) if _MAGS in ('v', 'vm') and not keep_intermediate('bam') else [],
         s_mk_14 = expand(path + 'markers/v-sample/12_delete_vs2_iter0/{sample}.mk', sample=SAMPLE_INDEX) if _MAGS in ('v', 'vm') and not keep_intermediate('vs2_iter0') else [],
         # pmr_m project-reference mapping BAMs: only the m chain
-        m_mk_12 = expand(path + 'markers/pmr_m-sample/12_delete_bam/{project}/{sample}.mk', project=PROJECT_INDEX, sample=SAMPLE_INDEX) if _MAGS == 'm' and not keep_intermediate('bam') else [],
+        m_mk_12 = expand(path + 'markers/pmr_m-sample/12_delete_bam/{project}/{sample}.mk', project=PROJECT_INDEX, sample=SAMPLE_INDEX) if _MAGS == 'm' and pmr_depth_source == 'bam' and not keep_intermediate('bam') else [],
         # pmr_v merged-mapping BAMs: only the v chain
-        v_mk_12 = expand(path + 'markers/pmr_v-project/12_delete_bam/{project}/{sample}.mk', project=PROJECT_INDEX, sample=SAMPLE_INDEX) if RUN_PROJECT_LEVEL and _MAGS == 'v' and not keep_intermediate('bam') else [],
+        v_mk_12 = expand(path + 'markers/pmr_v-project/12_delete_bam/{project}/{sample}.mk', project=PROJECT_INDEX, sample=SAMPLE_INDEX) if RUN_PROJECT_LEVEL and _MAGS == 'v' and pmr_depth_source == 'bam' and not keep_intermediate('bam') else [],
         # pmr_vm merged-mapping BAMs: only the vm chain
-        vm_mk_12 = expand(path + 'markers/pmr_vm-sample/12_delete_bam/{project}/{sample}.mk', project=PROJECT_INDEX, sample=SAMPLE_INDEX) if _MAGS == 'vm' and not keep_intermediate('bam') else [],
+        vm_mk_12 = expand(path + 'markers/pmr_vm-sample/12_delete_bam/{project}/{sample}.mk', project=PROJECT_INDEX, sample=SAMPLE_INDEX) if _MAGS == 'vm' and pmr_depth_source == 'bam' and not keep_intermediate('bam') else [],
         s_b_mk_03 = expand(path + 'markers/b-sample/03_delete_assembly_intermediate/{sample}.mk', sample=SAMPLE_INDEX) if config.get('skip_level', 0) < 2 and not keep_intermediate('assembly') else [],

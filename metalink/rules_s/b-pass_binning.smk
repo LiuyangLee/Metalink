@@ -4,7 +4,7 @@
  * @LastEditors: LiuyangLi
  * @LastEditTime: 2024-10-25 16:57:02
  * @FilePath: b-pass_binning.smk
- * @Description: base mode (pass metawrap-based binning)
+ * @Description: base mode (use externally provided bins)
  */
 '''
 import os
@@ -84,13 +84,13 @@ rule b_sample_08_gather_bin_checkm_stats:
         input_bin_dir = lambda wildcards: SAMPLE_PATHS[wildcards.sample]["mMAG_dir"],
         min_completeness = config["Params_b_sample"]["06_bin_checkm"].get("min_completeness", 50),
         max_contamination = config["Params_b_sample"]["06_bin_checkm"].get("max_contamination", 10),
-        min_quality_score = config["Params_b_sample"]["06_bin_checkm"].get("min_quality_score", 50),
+        min_quality_score = config["Params_b_sample"]["06_bin_checkm"].get("min_quality_score", 0),
         checkm_stats = path + 'results/b-sample/06_bin_checkm/{sample}/checkm_bins.Chdb.tsv',
         quality_report = path + 'results/b-sample/06_bin_checkm2/{sample}/quality_report.tsv',
         checkm2_out = path + 'results/b-sample/08_gather_bin_high_quality/checkm2_stats/{sample}.csv',
         bin_high_quality = path + 'results/b-sample/08_gather_bin_high_quality/bin_genome_fna_raw/{sample}/',
         bin_high_quality_renamed = path + 'results/b-sample/08_gather_bin_high_quality/bin_genome_fna_renamed/{sample}/',
-    threads: config["Params_b_sample"]["08_bin_prodigal"]["threads"]
+    threads: config["Params_b_sample"]["08_bin_pyrodigal"]["threads"]
     conda:
         config["conda_envs"]["metalink-main"]
     log:
@@ -115,24 +115,24 @@ rule b_sample_08_gather_bin_checkm_stats:
         fi
         """
 
-rule b_sample_08_bin_prodigal:
+rule b_sample_08_bin_pyrodigal:
     priority: 80
     input:
         tsv = path + 'results/b-sample/08_gather_bin_high_quality/' + primary_qc_stats_dir + '/{sample}.csv',
     output:
         bin_ffn_length = path + 'results/b-sample/08_gather_bin_high_quality/bin_ffn_length/{sample}',
-        ORF_loci = path + 'results/b-sample/08_gather_bin_high_quality/bin_ORF_loci/{sample}',
+        ORF_loci = path + 'results/b-sample/08_gather_bin_high_quality/bin_orf_loci/{sample}',
         mk = path + 'markers/b-sample/08_bin_prodigal/{sample}.mk',
     conda:
         config["conda_envs"]["metalink-main"]
-    threads: config["Params_b_sample"]["08_bin_prodigal"]["threads"]
+    threads: config["Params_b_sample"]["08_bin_pyrodigal"]["threads"]
     params:
         genome_fa = path + 'results/b-sample/08_gather_bin_high_quality/bin_genome_fa_renamed/{sample}',
         protein_ffn = path + 'results/b-sample/08_gather_bin_high_quality/bin_protein_ffn_renamed/{sample}',
         protein_faa = path + 'results/b-sample/08_gather_bin_high_quality/bin_protein_faa_renamed/{sample}',
         bin_high_quality_renamed = path + 'results/b-sample/08_gather_bin_high_quality/bin_genome_fna_renamed/{sample}',
         all_ffn = temp(path + 'results/b-sample/08_gather_bin_high_quality/tmp/{sample}.MAGs_protein.ffn'),
-        extra_args = config["Params_b_sample"]["08_bin_prodigal"]["extra_args"],
+        extra_args = config["Params_b_sample"]["08_bin_pyrodigal"]["extra_args"],
     log:
         path + 'logs/b-sample/08_bin_prodigal/{sample}.gather_bin_checkm_tsv.log'
     benchmark:
@@ -149,9 +149,9 @@ rule b_sample_08_bin_prodigal:
             [ -e "$genome" ] || continue
             base=$(basename "${{genome%.*}}")
             ln -sf "$genome" {params.genome_fa}/"${{base}}".fa
-            prodigal {params.extra_args} \
+            pyrodigal {params.extra_args} \
                 -p single \
-                -q \
+                -j {threads} \
                 -i "$genome" \
                 -d {params.protein_ffn}/"${{base}}".ffn \
                 -a {params.protein_faa}/"${{base}}".faa -o /dev/null
@@ -180,15 +180,15 @@ rule b_sample_08_bin_prodigal:
 if config["Params_b_sample"]["09_gene_depth"]["gene_depth_source"] == "orf":
     rule b_sample_08_bin_orf_depth:
         input:
-            bam = path + 'results/b-sample/03_mapping/' + base_sample_mapping_method + '/{sample}.bam',
-            ORF_loci = path + 'results/b-sample/08_gather_bin_high_quality/bin_ORF_loci/{sample}',
+            bam = path + 'results/b-sample/03_mapping/s/' + base_sample_mapping_method + '/{sample}.bam',
+            ORF_loci = path + 'results/b-sample/08_gather_bin_high_quality/bin_orf_loci/{sample}',
         output:
             orf_depth = path + 'results/b-sample/08_gather_bin_high_quality/bin_orf_depth/{sample}',
         conda: config["conda_envs"]["metalink-main"]
         params:
             min_read_percent_identity = config["Params_b_sample"]["09_gene_depth"]["min_read_percent_identity"],
             min_read_aligned_length = config["Params_b_sample"]["09_gene_depth"]["min_read_aligned_length"],
-        threads: config["Params_b_sample"]["08_bin_prodigal"]["threads"]
+        threads: config["Params_b_sample"]["08_bin_pyrodigal"]["threads"]
         log:
             path + 'logs/b-sample/08_bin_orf_depth/{sample}.log'
         benchmark:

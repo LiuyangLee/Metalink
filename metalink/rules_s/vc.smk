@@ -36,7 +36,7 @@ rule vc_sample_05_merge_tax_fun_depth:
         contigs_depth = path + 'results/b-sample/07_contigs/contigs_filter_depth/{sample}',
         contigs_ffn_length = path + 'results/b-sample/07_contigs/contigs_ffn_length/{sample}',
         reads_length = path + 'results/b-sample/01_trim_stats/{sample}_trimmed_s.fastq.stats',
-        contigs_ORF_loci = path + 'results/b-sample/07_contigs/contigs_ORF_loci/{sample}',
+        contigs_orf_loci = path + 'results/b-sample/07_contigs/contigs_orf_loci/{sample}',
         contigs_orf_depth = path + 'results/b-sample/07_contigs/contigs_orf_depth/{sample}' if gene_depth_source == "orf" else [],
         viral_orf_depth = path + 'results/v-sample/10_summary/{sample}/viral_orf_depth.tsv' if gene_depth_source == "orf" else [],
         vMAGs_summar_mk = path + 'markers/v-sample/10_summary/{sample}.mk',
@@ -93,7 +93,7 @@ rule vc_sample_05_merge_tax_fun_depth:
         done
 
         vMAGs_miss=""
-        for f in {input.contigs_ORF_loci} \
+        for f in {input.contigs_orf_loci} \
                 {params.vMAGs_tax_detail} {params.vMAGs_ffn_length} {params.vMAGs_contig_length}; do
             [ -s "$f" ] || vMAGs_miss="$vMAGs_miss $f"
         done
@@ -169,7 +169,7 @@ rule vc_sample_05_merge_tax_fun_depth:
                 --in_contig_depth {input.contigs_depth} \
                 {params.contig_orf_depth_arg} \
                 {params.viral_orf_depth_arg} \
-                --in_contigs_ORF_loci {input.contigs_ORF_loci} \
+                --in_contigs_orf_loci {input.contigs_orf_loci} \
                 --in_vMAGs_tax_detail {params.vMAGs_tax_detail_filter} \
                 --in_vMAGs_ffn_length {params.vMAGs_ffn_length} \
                 --in_vMAGs_contig_length {params.vMAGs_contig_length} \

@@ -44,11 +44,20 @@ Directory:
 # on big releases), single-tool envs carry the tool version.  You may point a
 # key at a differently-named environment of your own here.
 conda_envs:
-  metalink-main: "metalink-main-0.3"
+  metalink-main: "metalink-main-0.5"
   metalink-annotation: "metalink-annotation-0.3.1"
   metalink-binning: "metalink-binning-0.3"
   metalink-gtdbtk: "metalink-gtdbtk-2.4.1"
-  metalink-checkm2: "metalink-checkm2-1.1.0"
+  metalink-checkm2: "metalink-checkm2-1.1.0-r2"
+  metalink-metabat2: "metalink-metabat2-2.18"
+  metalink-maxbin2: "metalink-maxbin2-2.2.7"
+  metalink-concoct: "metalink-concoct-1.1.0"
+  metalink-metabinner: "metalink-metabinner-1.4.4"
+  metalink-comebin: "metalink-comebin-1.1.0"
+  metalink-semibin2: "metalink-semibin-2.6.1"
+  metalink-vamb: "metalink-vamb-5.0.4"
+  metalink-metadecoder: "metalink-metadecoder-1.2.2"
+  metalink-metacat: "metalink-metacat-1.0.6"
   metalink-vclust: "metalink-vclust-1.3.1"
   metalink-genomad: "metalink-genomad-1.12.0"
   metalink-vibrant: "metalink-vibrant-1.2.1"
@@ -68,13 +77,16 @@ skip_level: 0
 kraken2_taxonomy_jobs: null
 
 # Whether to keep large intermediate files after they are no longer needed,
-# toggled per category. CLI flags (--delete-bam, --keep-drep-data,
+# toggled per category. CLI flags (--delete-bam, --keep-multi-bam, --keep-drep-data,
 # --keep-vs2-iter0, --keep-assembly-intermediate) override the corresponding
 # value when a config is generated.
 keep_intermediate:
   # Mapping BAMs (b-sample, v-sample, cr/vcr/mcr/vmcr unmapped-reads BAMs, and the
   # project-reference BAMs of the pmr chains under pmr_m/pmr_v/pmr_vm-sample).
   bam: true
+  # Cross-mapping BAMs used only by m-/c- bin sets (pairwise m- and contig-concatenated c-).
+  # These assembly/read-sample cross-mapping BAMs can require substantial storage.
+  multi_bam: false
   # data/ working subdirectories (MASH/prodigal/checkM files) of the sample- and project-level dRep results;
   drep_data: false
   # VirSorter2 iter-0 working directories under v-sample 01_identification.

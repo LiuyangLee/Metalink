@@ -35,7 +35,7 @@ rule vm_sample_05_merge_tax_fun_depth:
         MAGs_ffn_length = path + 'results/b-sample/08_gather_bin_high_quality/bin_ffn_length/{sample}',
         contigs_depth = path + 'results/b-sample/07_contigs/contigs_filter_depth/{sample}',
         reads_length = path + 'results/b-sample/01_trim_stats/{sample}_trimmed_s.fastq.stats',
-        mags_ORF_loci = path + 'results/b-sample/08_gather_bin_high_quality/bin_ORF_loci/{sample}',
+        mags_ORF_loci = path + 'results/b-sample/08_gather_bin_high_quality/bin_orf_loci/{sample}',
         vMAGs_summar_mk = path + 'markers/v-sample/10_summary/{sample}.mk',
         bin_orf_depth = path + 'results/b-sample/08_gather_bin_high_quality/bin_orf_depth/{sample}' if gene_depth_source == "orf" else [],
         viral_orf_depth = path + 'results/v-sample/10_summary/{sample}/viral_orf_depth.tsv' if gene_depth_source == "orf" else [],
@@ -58,6 +58,7 @@ rule vm_sample_05_merge_tax_fun_depth:
         taxid_fun = taxid_fun_path,
         vMAGs_tax_detail = path + 'results/v-sample/10_summary/{sample}/vMAG_summary_info.tsv',
         vMAGs_tax_detail_filter = path + 'results/vm-sample/05_merge_tax_fun_depth/{sample}.vMAG_summary_info.filter.tsv',
+        vMAGs_depth = path + 'results/vm-sample/05_merge_tax_fun_depth/{sample}.vMAG_depth.tsv',
         vMAGs_ffn_length = path + 'results/v-sample/10_summary/{sample}/Virus_annotation_results.tsv',
         vMAGs_contig_length = path + 'results/v-sample/10_summary/{sample}/final_virus.contig_length.txt',
         MAGs_tax_detail = path + 'results/vm-sample/05_merge_tax_fun_depth/{sample}.mMAG_summary_info.filter.tsv',
@@ -140,20 +141,69 @@ rule vm_sample_05_merge_tax_fun_depth:
 
         mkdir -p $(dirname {output.mode_flag})
 
-        if [ -n "$vMAGs_miss" ] && [ -n "$mMAGs_miss" ]; then
-            echo "ERROR: both mMAGs and vMAGs inputs missing/empty for {wildcards.sample}; cannot merge taxonomy/function/depth." >> {log}
-            echo "  missing/empty mMAGs inputs:$mMAGs_miss" >> {log}
-            echo "  missing/empty vMAGs inputs:$vMAGs_miss" >> {log}
-            echo "ERROR [vm_sample_05_merge_tax_fun_depth] sample {wildcards.sample}: both mMAGs and vMAGs inputs missing/empty; check upstream results. See log: {log}" >&2
-            exit 1
+        no_mMAG_records=0
+        if ! awk 'NR > 1 && NF {{found = 1; exit}} END {{exit(found != 1)}}' {input.MAGs_tax_detail}; then
+            no_mMAG_records=1
+        elif [ -f {params.MAGs_tax_detail} ] && ! awk 'NR > 1 && NF {{found = 1; exit}} END {{exit(found != 1)}}' {params.MAGs_tax_detail}; then
+            no_mMAG_records=1
+        fi
+        no_vMAG_records=0
+        if ! awk 'NR > 1 && NF {{found = 1; exit}} END {{exit(found != 1)}}' {params.vMAGs_tax_detail}; then
+            no_vMAG_records=1
+        elif [ -f {params.vMAGs_tax_detail_filter} ] && ! awk 'NR > 1 && NF {{found = 1; exit}} END {{exit(found != 1)}}' {params.vMAGs_tax_detail_filter}; then
+            no_vMAG_records=1
+        fi
 
-        elif [ -n "$mMAGs_miss" ] && [ -z "$vMAGs_miss" ]; then
-            echo "ERROR: mMAGs inputs missing/empty for {wildcards.sample}; vMAGs-only merge not supported, cannot merge taxonomy/function/depth." >> {log}
-            echo "  missing/empty mMAGs inputs:$mMAGs_miss" >> {log}
-            echo "ERROR [vm_sample_05_merge_tax_fun_depth] sample {wildcards.sample}: mMAGs inputs missing/empty; check upstream results. See log: {log}" >&2
-            exit 1
+        if [ "$no_vMAG_records" -eq 1 ] && [ "$no_mMAG_records" -eq 1 ]; then
+            echo "[no_mags] {wildcards.sample}: no mMAG or vMAG records; writing empty merge outputs and skipping vm-mode." >> {log}
+            mkdir -p $(dirname {params.merge_detail}) $(dirname {output.mode_flag})
+            touch {output.summary_Tax} {output.summary_ORF_KO} {output.summary_ORF_Tax_KO} \
+                {output.summary_ORF_Source} {output.summary_ORF_Tax_Source} \
+                {output.KO_depth} {output.Taxa_abundance} {output.Taxa_SumCoverage} \
+                {output.KO_Taxa_SumCoverage} {output.KO_Taxa_RelativeAbundance} \
+                {params.merge_detail}
+            if [ "{params.CAMI_format_output}" = "True" ]; then
+                touch {params.out_CAMI_format}
+            fi
+            printf 'no_mags\n' > {output.mode_flag}
 
-        elif [ -n "$vMAGs_miss" ] && [ -z "$mMAGs_miss" ]; then
+        elif [ "$no_mMAG_records" -eq 1 ] && [ "$no_vMAG_records" -eq 0 ] && [ -z "$vMAGs_miss" ]; then
+            echo "No mMAGs, but vMAGs present; running v-only merge for {wildcards.sample}." >> {log}
+            awk -F'\t' 'BEGIN {{OFS="\t"}} NR == 1 {{for (i = 1; i <= NF; i++) {{if ($i == "genome") g = i; if ($i == "coverm_abundance") a = i}}; print "genome", "coverm_abundance"; next}} NR > 1 && NF {{print $g, $a}}' \
+                {params.vMAGs_tax_detail_filter} > {params.vMAGs_depth}
+            Rscript {Dir_script_metalink}/combine_taxonomy_function_depth.v.cmd.R \
+                --in_taxid_tax {params.taxid_tax} \
+                --in_vMAGs_tax_detail {params.vMAGs_tax_detail_filter} \
+                --in_vMAGs_ffn_length {params.vMAGs_ffn_length} \
+                --in_MAGs_depth {params.vMAGs_depth} \
+                --in_contig_depth {input.contigs_depth} \
+                {params.viral_orf_depth_arg} \
+                --minORFLen {params.minORFLen} \
+                --sample_name {wildcards.sample} \
+                --KO_mode {params.KO_mode} \
+                --min_KO_num_in_one_taxon {params.min_KO_num_in_one_taxon} \
+                --detail {params.merge_detail} \
+                --summary_Tax {output.summary_Tax} \
+                --summary_ORF_KO {output.summary_ORF_KO} \
+                --summary_ORF_Tax_KO {output.summary_ORF_Tax_KO} \
+                --summary_ORF_Source {output.summary_ORF_Source} \
+                --summary_ORF_Tax_Source {output.summary_ORF_Tax_Source} \
+                --out_KO_eggnog_depth {output.KO_depth} \
+                --out_Taxa_abundance {output.Taxa_abundance} \
+                --out_KO_Taxa_SumCoverage_wide {output.KO_Taxa_SumCoverage} \
+                --out_KO_Taxa_RelativeAbundance_wide {output.KO_Taxa_RelativeAbundance} \
+                --CAMI_format_output {params.CAMI_format_output} \
+                --out_CAMI_format {params.out_CAMI_format} \
+                --rank {params.rank} \
+                --output_detail {params.output_detail} \
+                --threads {threads} \
+                --out_mode_flag {output.mode_flag} >>{log} 2>&1
+            if [ "{params.output_detail}" = "True" ]; then
+                pigz -p {threads} -r -f {params.merge_detail} > {params.merge_detail}.gz 2>> {log}
+            fi
+            cp -f {output.Taxa_abundance} {output.Taxa_SumCoverage} 2>> {log}
+
+        elif [ "$no_vMAG_records" -eq 1 ] && [ "$no_mMAG_records" -eq 0 ] && [ -z "$mMAGs_miss" ]; then
             echo "vMAGs inputs missing/empty; falling back to m-mode for {wildcards.sample}" >> {log}
             Rscript {Dir_script_metalink}/combine_taxonomy_function_depth.m.cmd.R \
                 {params.mMAG_orf_depth_arg} \
@@ -190,6 +240,13 @@ rule vm_sample_05_merge_tax_fun_depth:
             # m-fallback: the m-mode Taxa_abundance.tsv is already coverage-based,
             # fill the declared coverage table with the same content
             cp -f {output.Taxa_abundance} {output.Taxa_SumCoverage} 2>> {log}
+
+        elif [ -n "$mMAGs_miss" ] || [ -n "$vMAGs_miss" ]; then
+            echo "ERROR: required mMAG/vMAG inputs are missing or empty for {wildcards.sample}." >> {log}
+            echo "  missing/empty mMAGs inputs:$mMAGs_miss" >> {log}
+            echo "  missing/empty vMAGs inputs:$vMAGs_miss" >> {log}
+            echo "ERROR [vm_sample_05_merge_tax_fun_depth] sample {wildcards.sample}: required mMAG/vMAG inputs are missing or empty. See log: {log}" >&2
+            exit 1
 
         else
             echo "vMAGs and mMAGs present, running vMAGs-mMAGs merge." >> {log}
@@ -381,14 +438,20 @@ rule vm_project_01_cat_Taxa_abundance_dcast:
                 echo "[WARNING] File missing or empty, skipped: $file" >> {log}
             fi
         done < {params.tmp_dir}/Taxa_abundance.sample.list.raw
-        Rscript {Dir_script_metalink}/cat_KO_depth_dcast.cmd.R \
-            --sample_tsv_list {params.tmp_dir}/Taxa_abundance.sample.list \
-            --id_var Taxonomy \
-            --value_var Taxa_SumCoverage,Taxa_RelativeAbundance \
-            --out_long {output.out_long} \
-            --out_wide {params.prefix_wide} \
-            --threads {threads} \
-            > {log} 2>&1
+        if [ -s {params.tmp_dir}/Taxa_abundance.sample.list ]; then
+            Rscript {Dir_script_metalink}/cat_KO_depth_dcast.cmd.R \
+                --sample_tsv_list {params.tmp_dir}/Taxa_abundance.sample.list \
+                --id_var Taxonomy \
+                --value_var Taxa_SumCoverage,Taxa_RelativeAbundance \
+                --out_long {output.out_long} \
+                --out_wide {params.prefix_wide} \
+                --threads {threads} \
+                > {log} 2>&1
+        else
+            echo "[no_mags] {wildcards.project}: no non-empty MAG taxonomy tables; writing empty project outputs." >> {log}
+            mkdir -p $(dirname {output.out_long}) $(dirname {params.prefix_wide})
+            touch {output.out_long} {params.prefix_wide}
+        fi
         """
 
 rule vm_project_02_cat_KO_depth_dcast:
@@ -419,14 +482,20 @@ rule vm_project_02_cat_KO_depth_dcast:
                 echo "[WARNING] File missing or empty, skipped: $file" >> {log}
             fi
         done < {params.tmp_dir}/KO_depth.sample.list.raw
-        Rscript {Dir_script_metalink}/cat_KO_depth_dcast.cmd.R \
-            --sample_tsv_list {params.tmp_dir}/KO_depth.sample.list \
-            --id_var KO \
-            --value_var KO_SumCoverage,KO_RelativeAbundance,KO_ORFNum \
-            --out_long {output.out_long} \
-            --out_wide {params.prefix_wide} \
-            --threads  {threads} \
-            > {log} 2>&1
+        if [ -s {params.tmp_dir}/KO_depth.sample.list ]; then
+            Rscript {Dir_script_metalink}/cat_KO_depth_dcast.cmd.R \
+                --sample_tsv_list {params.tmp_dir}/KO_depth.sample.list \
+                --id_var KO \
+                --value_var KO_SumCoverage,KO_RelativeAbundance,KO_ORFNum \
+                --out_long {output.out_long} \
+                --out_wide {params.prefix_wide} \
+                --threads  {threads} \
+                > {log} 2>&1
+        else
+            echo "[no_mags] {wildcards.project}: no non-empty MAG KO tables; writing empty project outputs." >> {log}
+            mkdir -p $(dirname {output.out_long}) $(dirname {params.prefix_wide})
+            touch {output.out_long} {params.prefix_wide}
+        fi
         """
 
 rule vm_project_01_Taxa_visualize:
@@ -595,16 +664,22 @@ rule vm_project_05_merge_tax_KO_depth:
                 echo "[WARNING] File missing or empty, skipped: $file" >> {log}
             fi
         done < {params.tmp_dir}/detail_for_each_{wildcards.rank}.sample.list.raw
-        Rscript {Dir_script_metalink}/cat_KO_depth_mean.cmd.R\
-            --sample_tsv_list {params.tmp_dir}/detail_for_each_{wildcards.rank}.sample.list \
-            --id_var KO,{wildcards.rank} \
-            --value_var ORF_Num,Taxa_KO_SumCoverage,Taxa_KO_RelativeAbundance \
-            --out_long {output.out_long} \
-            --out_wide {params.prefix_wide} \
-            --min_prevalence {params.preva} \
-            --min_abundance {params.abund} \
-            --threads  {threads} \
-            > {log} 2>&1
+        if [ -s {params.tmp_dir}/detail_for_each_{wildcards.rank}.sample.list ]; then
+            Rscript {Dir_script_metalink}/cat_KO_depth_mean.cmd.R\
+                --sample_tsv_list {params.tmp_dir}/detail_for_each_{wildcards.rank}.sample.list \
+                --id_var KO,{wildcards.rank} \
+                --value_var ORF_Num,Taxa_KO_SumCoverage,Taxa_KO_RelativeAbundance \
+                --out_long {output.out_long} \
+                --out_wide {params.prefix_wide} \
+                --min_prevalence {params.preva} \
+                --min_abundance {params.abund} \
+                --threads  {threads} \
+                > {log} 2>&1
+        else
+            echo "[no_mags] {wildcards.project}: no non-empty MAG {wildcards.rank} detail tables; writing empty project outputs." >> {log}
+            mkdir -p $(dirname {output.out_long}) $(dirname {params.prefix_wide})
+            touch {output.out_long} {params.prefix_wide}
+        fi
         """
 
 rule vm_project_05_merge_tax_Module_RelativeAbundance:
@@ -639,16 +714,22 @@ rule vm_project_05_merge_tax_Module_RelativeAbundance:
             fi
         done < {params.tmp_dir}/mc_abundance_RA_{wildcards.rank}.sample.list.raw
 
-        Rscript {Dir_script_metalink}/cat_Module_depth_mean.cmd.R\
-            --sample_tsv_list {params.tmp_dir}/mc_abundance_RA_{wildcards.rank}.sample.list \
-            --id_var Module_Entry,{wildcards.rank} \
-            --value_var Taxa_Module_RelativeAbundance \
-            --out_long {output.out_long} \
-            --out_wide {params.prefix_wide} \
-            --min_prevalence {params.preva} \
-            --min_abundance {params.abund} \
-            --threads {threads} \
-            >> {log} 2>&1
+        if [ -s {params.tmp_dir}/mc_abundance_RA_{wildcards.rank}.sample.list ]; then
+            Rscript {Dir_script_metalink}/cat_Module_depth_mean.cmd.R\
+                --sample_tsv_list {params.tmp_dir}/mc_abundance_RA_{wildcards.rank}.sample.list \
+                --id_var Module_Entry,{wildcards.rank} \
+                --value_var Taxa_Module_RelativeAbundance \
+                --out_long {output.out_long} \
+                --out_wide {params.prefix_wide} \
+                --min_prevalence {params.preva} \
+                --min_abundance {params.abund} \
+                --threads {threads} \
+                >> {log} 2>&1
+        else
+            echo "[no_mags] {wildcards.project}: no non-empty MAG {wildcards.rank} relative-abundance module tables; writing empty project outputs." >> {log}
+            mkdir -p $(dirname {output.out_long}) $(dirname {params.prefix_wide})
+            touch {output.out_long} {params.prefix_wide}
+        fi
         """
 
 rule vm_project_05_merge_tax_Module_SumCoverage:
@@ -683,16 +764,22 @@ rule vm_project_05_merge_tax_Module_SumCoverage:
             fi
         done < {params.tmp_dir}/mc_abundance_SC_{wildcards.rank}.sample.list.raw
 
-        Rscript {Dir_script_metalink}/cat_Module_depth_mean.cmd.R\
-            --sample_tsv_list {params.tmp_dir}/mc_abundance_SC_{wildcards.rank}.sample.list \
-            --id_var Module_Entry,{wildcards.rank} \
-            --value_var Taxa_Module_SumCoverage \
-            --out_long {output.out_long} \
-            --out_wide {params.prefix_wide} \
-            --min_prevalence {params.preva} \
-            --min_abundance {params.abund} \
-            --threads {threads} \
-            >> {log} 2>&1
+        if [ -s {params.tmp_dir}/mc_abundance_SC_{wildcards.rank}.sample.list ]; then
+            Rscript {Dir_script_metalink}/cat_Module_depth_mean.cmd.R\
+                --sample_tsv_list {params.tmp_dir}/mc_abundance_SC_{wildcards.rank}.sample.list \
+                --id_var Module_Entry,{wildcards.rank} \
+                --value_var Taxa_Module_SumCoverage \
+                --out_long {output.out_long} \
+                --out_wide {params.prefix_wide} \
+                --min_prevalence {params.preva} \
+                --min_abundance {params.abund} \
+                --threads {threads} \
+                >> {log} 2>&1
+        else
+            echo "[no_mags] {wildcards.project}: no non-empty MAG {wildcards.rank} coverage module tables; writing empty project outputs." >> {log}
+            mkdir -p $(dirname {output.out_long}) $(dirname {params.prefix_wide})
+            touch {output.out_long} {params.prefix_wide}
+        fi
         """
 
 rule vm_project_06_module_completeness:

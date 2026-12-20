@@ -35,8 +35,8 @@ suppressMessages(ipak(packages))
 #in_contig_depth = "../results/MetaG-base-sample/07_contigs/contigs_filter_depth/Y36_17"
 #in_MAGs_tax_detail="../results/MetaG-MAGs-sample/09_summary/Y36_17/mMAG_summary_info.tsv"
 #in_contig_tax_detail="../results/MetaG-contigs-sample/01_taxonomy/CAT_pack/Y36_17.CAT_pack.contig2classification.tsv"
-#in_contigs_ORF_loci = '../results/MetaG-base-sample/07_contigs/contigs_ORF_loci/Y36_17'
-#in_mags_ORF_loci = '../results/MetaG-base-sample/08_gather_bin_high_quality/bin_ORF_loci/Y36_17'
+#in_contigs_orf_loci = '../results/MetaG-base-sample/07_contigs/contigs_orf_loci/Y36_17'
+#in_mags_ORF_loci = '../results/MetaG-base-sample/08_gather_bin_high_quality/bin_orf_loci/Y36_17'
 #in_vMAGs_tax_detail = '../results/MetaG-virus-sample/10_summary/Y36_17/vMAG_summary_info.tsv'
 #in_vMAGs_ffn_length = '../results/MetaG-virus-sample/10_summary/Y36_17/Virus_annotation_results.tsv'
 #in_vMAGs_contig_length = "../results/MetaG-virus-sample/10_summary/Y36_17/final_virus.contig_length.txt"
@@ -64,7 +64,7 @@ in_MAGs_tax_detail=NULL
 in_contig_tax_detail=NULL
 detail = NULL
 out_Taxa_abundance = NULL
-in_contigs_ORF_loci = NULL
+in_contigs_orf_loci = NULL
 in_mags_ORF_loci = NULL
 in_vMAGs_tax_detail = NULL
 in_vMAGs_ffn_length = NULL
@@ -105,10 +105,10 @@ option_list <- list(
               help="in_contig_orf_depth.tsv (per-ORF mean depth for unbinned contigs)"),
   make_option("--in_viral_orf_depth", type="character", default=NULL,
               help="in_viral_orf_depth.tsv (per-ORF mean depth for vMAGs)"),
-  make_option("--in_contigs_ORF_loci", type="character", default=NULL,
-              help="contigs_ORF_loci.tsv"),
+  make_option("--in_contigs_orf_loci", type="character", default=NULL,
+              help="contigs_orf_loci.tsv"),
   make_option("--in_mags_ORF_loci", type="character", default=NULL,
-              help="bin_ORF_loci.tsv"),
+              help="bin_orf_loci.tsv"),
   make_option("--in_vMAGs_tax_detail", type="character", default=NULL,
               help="vMAG_summary_info.tsv"),
   make_option("--in_vMAGs_ffn_length", type="character", default=NULL,
@@ -154,7 +154,7 @@ option_list <- list(
   make_option("--rank", type="character", default="Domain,Phylum,Class,Order,Family,Genus,Species",
               help="Comma-separated taxonomic ranks to output KO_Taxa tables for (default: Domain,Phylum,Class,Order,Family,Genus,Species)"),
   make_option("--output_detail", type="character", default="FALSE",
-              help="Whether to output the detail file (default: TRUE)"),
+              help="Whether to output the detail file (default: FALSE)"),
   make_option("--verbose", action="store_true", default=FALSE,
               help="print messages"),
   make_option("--out_mode_flag", type="character", default=NULL,
@@ -190,7 +190,7 @@ in_contig_depth <- opt$in_contig_depth
 in_mMAG_orf_depth <- opt$in_mMAG_orf_depth
 in_contig_orf_depth <- opt$in_contig_orf_depth
 in_viral_orf_depth <- opt$in_viral_orf_depth
-in_contigs_ORF_loci <- opt$in_contigs_ORF_loci
+in_contigs_orf_loci <- opt$in_contigs_orf_loci
 in_mags_ORF_loci <- opt$in_mags_ORF_loci
 in_vMAGs_tax_detail <- opt$in_vMAGs_tax_detail
 in_vMAGs_ffn_length <- opt$in_vMAGs_ffn_length
@@ -702,12 +702,12 @@ mc_ffn_length = Contigs_ffn_length %>%
 
 
 # 导入 contigs ORF 位置
-cat(paste0('[',format(Sys.time(), "%Y-%m-%d %H:%M:%S"),']'),'Extract ORF loci of contigs from:',in_contigs_ORF_loci,'\n')
-contigs_ORF_loci = in_contigs_ORF_loci %>% {fread(., sep = '\t', header = T, data.table = T)}
-colnames(contigs_ORF_loci)[1] = "qaccver"
-contigs_ORF_loci[, c("sample_Contig") := tstrsplit(qaccver, "_\\d*$")]
-contigs_ORF_loci[, c("sample", "contig") := tstrsplit(sample_Contig, "---", fill = "", keep = 1:2)]
-contigs_ORF_loci[, c("genome", "ORF") := tstrsplit(qaccver, "---", fill = "", keep = 1:2)]
+cat(paste0('[',format(Sys.time(), "%Y-%m-%d %H:%M:%S"),']'),'Extract ORF loci of contigs from:',in_contigs_orf_loci,'\n')
+contigs_orf_loci = in_contigs_orf_loci %>% {fread(., sep = '\t', header = T, data.table = T)}
+colnames(contigs_orf_loci)[1] = "qaccver"
+contigs_orf_loci[, c("sample_Contig") := tstrsplit(qaccver, "_\\d*$")]
+contigs_orf_loci[, c("sample", "contig") := tstrsplit(sample_Contig, "---", fill = "", keep = 1:2)]
+contigs_orf_loci[, c("genome", "ORF") := tstrsplit(qaccver, "---", fill = "", keep = 1:2)]
 
 # 导入 mags ORF 位置
 cat(paste0('[',format(Sys.time(), "%Y-%m-%d %H:%M:%S"),']'),'Extract ORF loci of mMAGs from:',in_mags_ORF_loci,'\n')
@@ -722,7 +722,7 @@ mags_ORF_loci <- mags_ORF_loci[genome %in% MAG_seqid_tax$genome]
 
 
 cat(paste0('[',format(Sys.time(), "%Y-%m-%d %H:%M:%S"),']'),'Combine ORF loci of contigs and MAGs...','\n')
-mc_ORF_loci = contigs_ORF_loci %>%
+mc_ORF_loci = contigs_orf_loci %>%
   {.[!.$sample_Contig %in% mags_ORF_loci$sample_Contig,]} %>%
   bind_rows(., mags_ORF_loci) %>%
   mutate(genome_Contig = paste0(genome,'---', contig)) %>%

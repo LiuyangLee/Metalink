@@ -1,4 +1,4 @@
-name: metalink-main-0.3
+name: metalink-main-0.5
 channels:
   - conda-forge
   - bioconda
@@ -13,12 +13,15 @@ dependencies:
   - matplotlib =3.10.6
   - seaborn =0.13.2
   - openpyxl =3.1.5
+  - rich-click =1.9.9
+  - setproctitle
 
   # Read-mode bioinformatics tools
   - kraken2 =2.1.3
   - bracken =3.0
   - frag_gene_scan_rs =1.1.0
   - prodigal =2.6.3
+  - pyrodigal =3.7.1
 
   # Assembly, trimming, mapping, and coverage
   - fastp =0.23.4

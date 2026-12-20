@@ -10,6 +10,8 @@ READ_TYPE = config.get("read_type", "paired")
 ref_file = config["input_tsv"]
 SAMPLE_INDEX = []
 SAMPLE_PATHS = {}
+BINNING_GROUP_BY_SAMPLE = {}
+BINNING_GROUPS = {}
 
 # Parse input TSV file
 try:
@@ -41,6 +43,17 @@ try:
                 "Input TSV header is missing required column(s) {} for read_type={} and skip_level={}: {}\n"
                 "  header: {}".format(",".join(_missing), READ_TYPE, _skip, ref_file, ",".join(header)))
         _req_idx = [(c, header.index(c)) for c in _req]
+        _binning_cfg = config.get("Params_b_sample", {}).get("05_binning", {})
+        _binning_tools = _binning_cfg.get("tools", "s-metabat2,s-maxbin2,s-concoct")
+        if isinstance(_binning_tools, str):
+            _binning_tools = [tool.strip() for tool in _binning_tools.split(',') if tool.strip()]
+        _binning_needs_groups = any(tool.startswith(('m-', 'c-')) for tool in _binning_tools)
+        _binning_depth_cfg = config.get("Params_b_sample", {}).get("05_binning_depth", {})
+        if _binning_needs_groups and _skip < 3 and "binning_group" not in header:
+            raise ValueError(
+                "Input TSV header must contain a non-empty 'binning_group' column "
+                "when any m-/c- bin set is selected in Params_b_sample.05_binning.tools.")
+        _col_binning_group = header.index("binning_group") if "binning_group" in header else None
         for _ln, line in enumerate(fh, start=2):
             line = line.strip()
             if not line:
@@ -73,9 +86,27 @@ try:
                 for i in range(len(header))
                 if i != col_sample
             }
+            group = parts[_col_binning_group] if _col_binning_group is not None else sname
+            if _binning_needs_groups and _skip < 3:
+                if not group or "/" in group or "\\" in group or any(c.isspace() for c in group):
+                    raise ValueError(
+                        "Invalid binning_group {!r} for sample '{}' at line {}: use a "
+                        "non-empty path-safe label without whitespace.".format(group, sname, _ln))
+            BINNING_GROUP_BY_SAMPLE[sname] = group
+            BINNING_GROUPS.setdefault(group, []).append(sname)
 except FileNotFoundError:
     print("Input TSV file is not found: {}".format(ref_file))
     raise
+
+if _binning_needs_groups and _skip < 3:
+    if (_binning_depth_cfg.get("source", "aemb") == "aemb"
+            and any(tool in ('m-semibin2', 'c-semibin2') for tool in _binning_tools)):
+        _small_groups = [group for group, samples in BINNING_GROUPS.items() if len(samples) < 5]
+        if _small_groups:
+            raise ValueError(
+                "SemiBin2 strobealign-aemb input requires at least five samples per "
+                "binning_group; too small: {}. Use Params_b_sample.05_binning_depth.source: bam "
+                "or remove m-semibin2/c-semibin2 for these groups.".format(','.join(_small_groups)))
 
 # ---------------------------------------------------------------------------
 # Reserved delimiter check: '---' is used internally as {sample}---{contig}
@@ -176,7 +207,7 @@ if _skip >= 3:
                         .format(_genome, _s))
                 _genome_ids[_genome] = _ids
 
-_KEEP_INTERMEDIATE_DEFAULTS = {'bam': True, 'drep_data': False, 'vs2_iter0': False, 'assembly': False}
+_KEEP_INTERMEDIATE_DEFAULTS = {'bam': True, 'multi_bam': False, 'drep_data': False, 'vs2_iter0': False, 'assembly': False}
 
 def keep_intermediate(category):
     """Return True if the given intermediate-file category should be kept.

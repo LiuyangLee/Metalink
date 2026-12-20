@@ -46,7 +46,7 @@ Params_b_sample:
     contig_end_exclusion: 75
     min_contig_length: 300
     extra_args: ""
-    # extra_args: "--custom-flag"   # user-supplied extra prodigal for contigs
+    # extra_args: "--custom-flag"   # user-supplied extra pyrodigal for contigs
   09_gene_depth:
     gene_depth_source: contig
     min_read_percent_identity: 95
@@ -128,6 +128,11 @@ Params_v_project:
     threads: 60
 
 Params_pmr_v_sample:
+  03_depth:
+    source: "aemb"  # aemb: BAM-free strobealign --aemb; bam: 03_mapping + CoverM/ORF coordinates
+    # source: "bam"
+    aemb_extra_args: "-R 6"
+    aemb_threads: 20  # strobealign --aemb threads; BAM mapping uses 03_mapping.threads
   03_mapping:
     method: "minibwa"
     # method: "bwamem2"

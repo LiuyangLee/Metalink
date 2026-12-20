@@ -96,7 +96,7 @@ option_list <- list(
   make_option("--rank", type="character", default="Domain,Phylum,Class,Order,Family,Genus,Species",
               help="Comma-separated taxonomic ranks to output KO_Taxa tables for (default: Domain,Phylum,Class,Order,Family,Genus,Species)"),
   make_option("--output_detail", type="character", default="FALSE",
-              help="Whether to output the detail file (default: TRUE)"),
+              help="Whether to output the detail file (default: FALSE)"),
   make_option("--verbose", action="store_true", default=FALSE,
               help="print messages"),
   make_option("--out_mode_flag", type="character", default=NULL,

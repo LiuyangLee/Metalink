@@ -56,7 +56,7 @@ rule cr_sample_01_unmapped_reads_fastq_to_fasta:
     conda:
         config["conda_envs"]["metalink-main"]
     params:
-        bam = path + 'results/b-sample/03_mapping/' + base_sample_mapping_method + '/{sample}.bam',
+        bam = path + 'results/b-sample/03_mapping/s/' + base_sample_mapping_method + '/{sample}.bam',
     priority: 1
     log:
         path + 'logs/cr-sample/01_unmapped_reads/{sample}.log'
@@ -635,7 +635,7 @@ rule cr_project_00_FragGeneScanRs_stats:
         # Process faa.stats files
         for file1 in {input.faa}; do
             if [ -s {output.faa} ]; then
-                echo "pass"
+                :
             else
                 echo -e "ID\tformat_faa\ttype_faa\tnum_seqs_faa\tsum_len_faa\tmin_len_faa\tavg_len_faa\tmax_len_faa" > {output.faa}
             fi
@@ -645,7 +645,7 @@ rule cr_project_00_FragGeneScanRs_stats:
         # Process fna.stats files
         for file1 in {input.fna}; do
             if [ -s {output.fna} ]; then
-                echo "pass"
+                :
             else
                 echo -e "ID\tformat_fna\ttype_fna\tnum_seqs_fna\tsum_len_fna\tmin_len_fna\tavg_len_fna\tmax_len_fna" > {output.fna}
             fi
@@ -655,7 +655,7 @@ rule cr_project_00_FragGeneScanRs_stats:
         # Process ffn.stats files
         for file1 in {input.ffn}; do
             if [ -s {output.ffn} ]; then
-                echo "pass"
+                :
             else
                 echo -e "ID\tformat_ffn\ttype_ffn\tnum_seqs_ffn\tsum_len_ffn\tmin_len_ffn\tavg_len_ffn\tmax_len_ffn" > {output.ffn}
             fi
@@ -1071,7 +1071,7 @@ rule cr_project_06_module_completeness:
         """
 
 # The b-sample BAM is consumed by b_sample_04_bam_summary (upstream of the
-# unmapped-read extraction), b_sample_07_contigs_prodigal (jgi depth) and the
+# unmapped-read extraction), b_sample_07_contigs_pyrodigal (jgi depth) and the
 # unmapped-read extraction itself (via params); the inputs below are their final
 # downstream products, so the BAM is only deleted once all consumers are done.
 rule cr_sample_12_delete_bam:
@@ -1083,7 +1083,7 @@ rule cr_sample_12_delete_bam:
     threads: 1
     priority: 100
     params:
-        bam = path + 'results/b-sample/03_mapping/' + base_sample_mapping_method + '/{sample}.bam',
+        bam = path + 'results/b-sample/03_mapping/s/' + base_sample_mapping_method + '/{sample}.bam',
     log:
         path + 'logs/cr-sample/12_delete_bam/{sample}.log'
     benchmark:

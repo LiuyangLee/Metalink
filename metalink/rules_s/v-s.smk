@@ -4,7 +4,7 @@
  * @LastEditors: LiuyangLi
  * @LastEditTime: 2024-10-25 16:57:02
  * @FilePath: v-s.smk
- * @Description: merged reads to assembly and short reads annotation
+ * @Description: sample-level viral identification, binning, quality assessment, host prediction, abundance, and visualization
  */
 '''
 import os

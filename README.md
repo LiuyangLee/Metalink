@@ -3,7 +3,7 @@
 [![PyPI version](https://img.shields.io/pypi/v/metalink.svg)](https://pypi.org/project/metalink/)
 [![Total downloads](https://static.pepy.tech/badge/metalink)](https://pepy.tech/project/metalink)
 [![PyPI downloads/month](https://img.shields.io/pypi/dm/metalink.svg)](https://pypistats.org/packages/metalink)
-[![License](https://img.shields.io/pypi/l/metalink.svg)](LICENSE)
+[![Original code license](https://img.shields.io/badge/original%20code-MIT-green)](LICENSE)
 [![GitHub stars](https://img.shields.io/github/stars/LiuyangLee/Metalink?style=social)](https://github.com/LiuyangLee/Metalink)
 
 > **Metalink**: Joint taxonomic and functional profiling of metagenomes and metatranscriptomes across resolution scales.
@@ -45,6 +45,7 @@ Metalink implements an integrated strategy that functionally and taxonomically p
 - [Quick start](#quick-start)
   - [Prepare input](#prepare-input)
   - [Run analysis](#run-analysis)
+  - [Saving run logs](#saving-run-logs)
   - [Minimal database setup (read/contig mode only)](#minimal-database-setup-readcontig-mode-only)
     - [1. Taxonomy-only profiling](#1-taxonomy-only-profiling)
     - [2. Function-only profiling](#2-function-only-profiling)
@@ -82,18 +83,16 @@ The fastest way to get the Metalink CLI:
 
 ```bash
 # 1. Create a Python environment
-conda create -n metalink-0.3.15
-conda activate metalink-0.3.15
-mamba install -c conda-forge -c bioconda python=3.11 snakemake=7.32.4 click ruamel.yaml graphviz
+conda create -n metalink-0.5.0
+conda activate metalink-0.5.0
+mamba install -c conda-forge -c bioconda python=3.11 snakemake=7.32.4 click rich-click ruamel.yaml graphviz setproctitle
 
 # 2. Install Metalink from PyPI
 pip install metalink
 ```
 
 > [!NOTE]
-> PyPI provides only the Metalink CLI and core Python dependencies (`snakemake`, `click`, `ruamel.yaml`).
-> The workflow-specific tool environments (e.g., `metalink-main-0.3` with `kraken2`, `mclink`, etc.) must be created separately.
-> See [Workflow Environment Setup](#workflow-environment-setup) below.
+> PyPI provides only the Metalink CLI and core Python dependencies. The workflow-specific tool environments (e.g., `metalink-main-0.5` with `kraken2`, `mclink`, etc.) must be created separately. See [Workflow Environment Setup](#workflow-environment-setup) below.
 
 #### Option 2: Manual Installation (from source)
 
@@ -113,9 +112,9 @@ git clone https://github.com/LiuyangLee/Metalink.git
 cd Metalink
 
 # 2. Create a Python environment for the Metalink CLI
-conda create -n metalink-0.3.15
-conda activate metalink-0.3.15
-mamba install -c conda-forge -c bioconda python=3.11 snakemake=7.32.4 click ruamel.yaml graphviz
+conda create -n metalink-0.5.0
+conda activate metalink-0.5.0
+mamba install -c conda-forge -c bioconda python=3.11 snakemake=7.32.4 click rich-click ruamel.yaml graphviz setproctitle
 
 # 3. Install Metalink CLI
 pip install -e .
@@ -124,8 +123,8 @@ pip install -e .
 #### Option 3: Bioconda Installation
 
 ```bash
-conda create -n metalink-0.3.15
-conda activate metalink-0.3.15
+conda create -n metalink-0.5.0
+conda activate metalink-0.5.0
 mamba install -c bioconda metalink
 ```
 
@@ -136,7 +135,7 @@ mamba install -c bioconda metalink
 #### Verify installation
 
 ```bash
-conda activate metalink-0.3.15
+conda activate metalink-0.5.0
 metalink --help
 metalink b --help
 ```
@@ -147,28 +146,26 @@ metalink b --help
 
 Metalink relies on Snakemake to orchestrate multiple third-party tools. These tools are organized into **separate conda environments** to avoid dependency conflicts. After installing the Metalink CLI (via any method above), you must create the workflow environments before running analyses.
 
-The environment YAML files are bundled inside the installed `metalink` package. Export them once with the built-in `get-envs` command (this works for all three installation methods; with a source checkout the same files also live at `metalink/envs/`):
+The environment YAML files are bundled inside the installed `metalink` package. Export them once with the built-in `get-envs` command:
 
 ```bash
 metalink get-envs -o ./metalink_envs
 ```
 
-(`metalink get-envs` without `-o` just prints the bundled envs directory path, e.g. for `mamba env create -f "$(metalink get-envs)/metalink-main.yaml"`.)
-
 #### Minimal setup (read-only mode `r`)
 
-For read-level profiling only, only `metalink-main-0.3` is required:
+For read-level profiling, only `metalink-main-0.5` is required:
 
 ```bash
 mamba env create -f ./metalink_envs/metalink-main.yaml
 ```
 
-This covers the default `r` configuration (`reads_function_classify_method = kraken2`). If you set `reads_function_classify_method = emapper`, the `metalink-annotation-0.3` environment is additionally required.
+This covers the default `r` configuration (`reads_function_classify_method = kraken2`). If you set `reads_function_classify_method = emapper`, the `metalink-annotation-0.3.1` environment is additionally required.
 
-> [!IMPORTANT]
-> Bioconda availability of `r-mclink` is pending approval (20260825). Until the package is accepted into the Bioconda channel, install it manually after creating the environment:
+> [!NOTE]
+> Conda-foge availability of `r-mclink` is pending approval. Until the package is accepted, install it manually after creating the environment:
 > ```bash
-> conda activate metalink-main-0.3
+> conda activate metalink-main-0.5
 > R
 > install.packages("mclink")
 > ```
@@ -179,15 +176,22 @@ This covers the default `r` configuration (`reads_function_classify_method = kra
 For assembly, binning, MAG-level, and virus-level analysis, create all environments:
 
 ```bash
-# Base read-mode environment (required for all modes)
+# Main environment (required for all modes)
 mamba env create -f ./metalink_envs/metalink-main.yaml
 
-# Assembly & binning
+# Independent single-/multi-sample binners (install only the binners you select)
+for tool in metabat2 maxbin2 concoct metabinner comebin semibin2 vamb metadecoder metacat; do
+    mamba env create -f "./metalink_envs/metalink-${tool}.yaml"
+done
+
+# bin refinement
+## Default Binette + CheckM2 route
+mamba env create -f ./metalink_envs/metalink-checkm2.yaml
+## Optional MetaWRAP
 mamba env create -f ./metalink_envs/metalink-binning.yaml
 
-# MAG quality & taxonomy
+# MAG annotation
 mamba env create -f ./metalink_envs/metalink-gtdbtk.yaml
-mamba env create -f ./metalink_envs/metalink-checkm2.yaml
 mamba env create -f ./metalink_envs/metalink-annotation.yaml
 
 # Viral analysis
@@ -199,8 +203,8 @@ mamba env create -f ./metalink_envs/metalink-vrhyme.yaml
 mamba env create -f ./metalink_envs/metalink-iphop.yaml
 ```
 
-> [!IMPORTANT]
-> Keep the environment **names** exactly as defined in the YAML files (e.g. `metalink-main-0.3`, `metalink-gtdbtk-2.4.1`, ...). These names are referenced by the workflow rules and scripts via the `conda_envs` mapping in the config. If you use custom names, you must manually edit the generated **config.\<mode\>.yaml** file (under `out_dir/config/`) to update each tool's entry under the `conda_envs` section.
+> [!Note]
+> Keep the environment **names** exactly as defined in the YAML files (e.g. `metalink-main-0.5`, `metalink-gtdbtk-2.4.1`, ...). These names are referenced by the workflow rules and scripts via the `conda_envs` mapping in the config. If you use custom names, you must manually edit the generated **config.\<mode\>.yaml** file (under `out_dir/config/`) to update each tool's entry under the `conda_envs` section.
 
 
 ### Database setup
@@ -261,7 +265,7 @@ Approximate disk and memory requirements of the databases (Metalink-built: v2025
 
 ### Prepare input
 
-Create a TSV file (`sample.tsv`) with the following columns:
+Create a TSV file (`sample.tsv`) with the following columns. You can also download and edit the [sample.tsv](sample.tsv) template, which contains five samples and the columns used by different read types, skip levels, and multi-sample binning.
 
 **Paired-end reads**:
 
@@ -278,7 +282,7 @@ Create a TSV file (`sample.tsv`) with the following columns:
 | sample1 | /path/to/sample1.fastq.gz |
 | sample2 | /path/to/sample2.fastq.gz |
 
-**With pre-computed contigs or MAGs** (for skip-level ≥ 2):
+**With pre-computed contigs or MAGs**:
 
 | sample | read_1 | read_2 | contig_file | mMAG_dir |
 |--------|--------|--------|-------------|----------|
@@ -287,10 +291,62 @@ Create a TSV file (`sample.tsv`) with the following columns:
 
 > [!IMPORTANT]
 >- Supports `.fastq.gz` and `.fq.gz` extensions.
->- The input TSV is validated when the workflow starts: it must be tab-separated, contain a `sample` column plus the columns required by your read type and skip-level (`read_1`/`read_2` for paired, `read_s` for single-end/long reads, `contig_file` for skip-level ≥ 2, `mMAG_dir` for skip-level ≥ 3), and required columns must not be empty.
+>- The input TSV is validated when the workflow starts: it must be tab-separated, contain a `sample` column plus the columns required by your read type and skip-level (`read_1`/`read_2` for paired, `read_s` for single-end/long reads, `contig_file` for skip-level 2 or 3, `mMAG_dir` for skip-level 3), and required columns must not be empty.
 >- All FASTA files (contigs, MAGs) must **not** contain `---` in headers (used as internal delimiter).
 >- MAG directories should contain `.fa` files.
->- The contig IDs must match between MAG files and the contigs file.
+>- For skip-level 3, contig IDs in MAG files must match the original contigs file, except for custom `pmr` mMAG collections; those only require unique contig IDs within each `mMAG_dir` and do not need to match the sample's contigs.
+
+#### Optional: combined single-, multi-, and contig-concatenated binning
+
+If you want multi-sample binning, add a `binning_group` column to define which samples supply coverage profiles to one another (cross-mapping samples within a group).
+
+| sample | read_1 | read_2 | contig_file | binning_group |
+|--------|--------|--------|-------------|---------------|
+| sample1 | /path/to/sample1_r1.fastq.gz | /path/to/sample1_r2.fastq.gz | /path/to/sample1.contigs.fa | group_a |
+| sample2 | /path/to/sample2_r1.fastq.gz | /path/to/sample2_r2.fastq.gz | /path/to/sample2.contigs.fa | group_a |
+| sample3 | /path/to/sample3_r1.fastq.gz | /path/to/sample3_r2.fastq.gz | /path/to/sample3.contigs.fa | group_a |
+| sample4 | /path/to/sample4_r1.fastq.gz | /path/to/sample4_r2.fastq.gz | /path/to/sample4.contigs.fa | group_a |
+| sample5 | /path/to/sample5_r1.fastq.gz | /path/to/sample5_r2.fastq.gz | /path/to/sample5.contigs.fa | group_a |
+
+`--binning-tools` accepts any comma-separated combination of these binning configuration IDs:
+
+| Binner | Single-sample (`s-`) | Multi-sample (`m-`) | Contig-concatenated multi-sample (`c-`) |
+|---|---|---|---|
+| MetaBAT2 | `s-metabat2`<br>`bam` | `m-metabat2`<br>`bam` / `aemb` | — |
+| MaxBin2 | `s-maxbin2`<br>`bam` | `m-maxbin2`<br>`bam` / `aemb` | — |
+| CONCOCT | `s-concoct`<br>`bam` | `m-concoct`<br>`bam` / `aemb` | — |
+| MetaBinner | `s-metabinner`<br>`bam` | `m-metabinner`<br>`bam` / `aemb` | — |
+| SemiBin2 | `s-semibin2`<br>`bam` | `m-semibin2`<br>`bam` / `aemb` | `c-semibin2`<br>`bam` / `aemb` |
+| VAMB | `s-vamb`<br>`bam` | `m-vamb`<br>`bam` / `aemb` | `c-vamb`<br>`bam` / `aemb` |
+| COMEBin | `s-comebin`<br>`bam` | `m-comebin`<br>`bam` | — |
+| MetaDecoder | `s-metadecoder`<br>`bam` | `m-metadecoder`<br>`bam` | — |
+| MetaCAT | `s-metacat`<br>`bam` | `m-metacat`<br>`bam` | — |
+
+`s-`, `m-`, and `c-` denote single-sample, multi-sample, and contig-concatenated multi-sample binning; each cell lists the configuration ID and its supported depth source (`--binning-depth-source [bam/aemb]`). `aemb` indicates `strobealign --aemb`.
+
+```bash
+# Six multi-sample binning configurations with aemb (Binette accepts any number)
+metalink b -i sample.tsv -d db_dir -w out_dir -j 4 \
+    --binning-depth-source aemb  \
+    --binning-tools m-metabat2,m-maxbin2,m-concoct,m-metabinner,m-semibin2,m-vamb \
+    --bin-refinement-method binette
+
+# Any three binning configurations (MetaWRAP accepts at most three)
+metalink b -i sample.tsv -d db_dir -w out_dir -j 4 \
+    --binning-depth-source bam  \
+    --binning-tools s-comebin,m-metacat,c-vamb \
+    --bin-refinement-method metawrap \
+    --bin-quality-method checkm2
+```
+
+#### Optional: BAM-free `pmr` quantification
+
+`pmr` uses `--pmr-depth-source aemb` by default. It produces contig mean depths and length-weighted MAG mean depths without generating `pmr` BAMs.
+
+```bash
+metalink pmr --mags m -i sample.tsv -d db_dir -w out_dir -j 4 \
+    --pmr-depth-source aemb --pmr-aemb-extra-args "-R 6" --run-project
+```
 
 ### Run analysis
 
@@ -310,7 +366,7 @@ Snakemake flags: `--ri`/`--rerun-incomplete` (re-run incomplete jobs), `-k`/`--k
 **Option 3: Run with specified parameters**
 
 ```bash
-metalink r -i sample.tsv -d db_dir -w out_dir --reads-taxonomy-kraken2-confidence 0.1 -p -j 40
+metalink r -i sample.tsv -d db_dir -w out_dir --reads-taxonomy-kraken2-confidence 0.05 -p -j 40
 ```
 
 > [!NOTE]
@@ -329,6 +385,19 @@ metalink r -i sample.tsv -d db_dir -w out_dir --run-project -p -j 40
 | **Extra outputs** | Per-sample results only | Additional merged tables, cross-sample statistics, project-wide dereplication (e.g., dRep), and comparative visualizations |
 | **When to use** | Only need individual sample reports | Full project analysis requiring cross-sample comparison and summary |
 
+### Saving run logs
+
+For any Metalink command, append `> LOG_FILE 2>&1` to save the CLI and Snakemake terminal output as the main run log:
+
+```bash
+mkdir -p out_dir/logs
+log_file="out_dir/logs/metalink.r.$(date +%Y%m%d_%H%M%S).log"
+metalink r -i sample.tsv -d db_dir -w out_dir \
+  --verbose -p -j 40 --ri -k \
+  > "$log_file" 2>&1
+```
+
+Rule-specific tool logs are written separately under `out_dir/logs/`. See [Log Inspection](README_DETAIL.md#4-log-inspection) for how to inspect the main run log and locate failed-rule logs.
 
 ### Minimal database setup (read/contig mode only)
 
@@ -382,10 +451,10 @@ kraken2 --threads 40 \
 
 #### 4. Function-only binning
 
-If you only want to annotate your own sequences with Metalink LCFH database and do **not** need the abundance profile at all, you can skip the Metalink workflow and call kraken2 directly, e.g. on ORF nucleotide sequences predicted with prodigal:
+If you only want to annotate your own sequences with Metalink LCFH database and do **not** need the abundance profile at all, you can skip the Metalink workflow and call kraken2 directly, e.g. on ORF nucleotide sequences predicted with Pyrodigal:
 
 ```bash
-prodigal -i contigs.fna -d genes.ffn -a genes.faa -p meta
+pyrodigal -i contigs.fna -d genes.ffn -a genes.faa -p meta
 
 kraken2 --threads 40 \
     --db db_dir/kraken2_function_db/v20250930/kraken2_raw/ \
@@ -423,7 +492,7 @@ metalink c -c out_dir/config/config.c.manually.yaml -p -n
 You can also override individual tool parameters without editing the config:
 
 ```bash
-metalink c -c out_dir/config/config.c.yaml -p -n --depth-min-contig-length 1000
+metalink c -c out_dir/config/config.c.yaml -p -n --contigs-depth-min-contig-length 1000
 ```
 
 In this case Metalink creates a temporary config.c.runtime.*.yaml with the merged values and passes it to Snakemake.
@@ -439,7 +508,7 @@ In this case Metalink creates a temporary config.c.runtime.*.yaml with the merge
 </p>
 
 <p align="center">
-  <em>Fig. 2 | Relationship between Metalink modes: the base (<code>b</code>) and virus (<code>v</code>) chains feed all higher-level modes.</em>
+  <em>Fig. 2 | Relationship between Metalink modes: the base (<code>b</code>) and virus (<code>v</code>) chains feed all higher-level modes. Binning prefixes <code>s-</code>, <code>m-</code>, and <code>c-</code> denote single-sample, multi-sample, and contig-concatenated multi-sample binning, respectively. See <a href="README_DETAIL.md#binning-and-bin-refinement">Binning and bin refinement</a> for the available configuration IDs and depth sources.</em>
 </p>
 
 | Mode | Levels Included | Description |
@@ -489,12 +558,12 @@ metalink vmcr -i sample.tsv -w out_dir --run-project --rulegraph | dot -Tpdf > M
 
 ### Mapping rate as a guide for mode selection
 
-If you are not yet familiar with your data, the mapping-rate summary offers a suggested reference for choosing a mode (not a strict rule).
+If you are not yet familiar with your data, the mapping-rate summary offers a suggested reference for choosing a mode.
 
-Each run writes a project-level mapping summary (one row per sample, all flagstat metrics) plus a summary figure:
+BAM-backed runs produce a project-level mapping summary (one row per sample) plus a summary figure:
 
 - `b` mode: `results/b-project/04_bam_summary/{project}.bam_mapping_summary.tsv` / `.pdf`
-- `pmr --mags m` / `v` / `vm`: `results/pmr_{m,v,vm}-project/04_bam_summary/{project}.bam_mapping_summary.tsv` / `.pdf`
+- `pmr --mags m` / `v` / `vm` with `--pmr-depth-source bam`: `results/pmr_{m,v,vm}-project/04_bam_summary/{project}.bam_mapping_summary.tsv` / `.pdf`
 
 Guidance from the `mapping_rate` column:
 
@@ -518,7 +587,7 @@ MAG-bearing modes (`m`, `mc`, `mcr`, `vm`, `vmc`, `vmcr`, and `pmr --mags m`|`vm
 </p>
 
 <p align="center">
-  <em>Fig. 6 | Example from a real case (binning of 1,444 real metagenomes): completeness vs. contamination of all binned MAGs, colored by MIMAG tier (High ≥90%/≤5%, Medium ≥50%/≤10%, Partial otherwise), with marginal histograms.</em>
+  <em>Fig. 6 | Example from a real case (binning of 1,444 real metagenomes): completeness vs. contamination of all binned MAGs with QS > 50, colored by MIMAG tier (High ≥90%/≤5%, Medium ≥50%/≤10%, Partial otherwise), with marginal histograms.</em>
 </p>
 
 ### Skip-level modes
@@ -527,17 +596,16 @@ Use `--skip-level` (0–3) to skip upstream steps if you already have pre-comput
 
 | Skip-level | Skips | Required Inputs | Use Case |
 |------------|-------|-----------------|----------|
-| `0` (default) | Nothing | Raw FASTQ / FASTQ.GZ | Start from scratch (any read type) |
-| `1` | Trimming (`fastp` / `fastplong`) | Clean FASTQ / FASTQ.GZ | Pre-trimmed reads available |
-| `2` | Trimming + Assembly (`megahit` / `SPAdes` / `metaflye`) | Clean FASTQ + Contigs | Pre-assembled contigs available |
-| `3` | Trimming + Assembly + Binning | Clean FASTQ + Contigs + mMAGs | Pre-binned mMAGs available |
+| `0` (default) | Nothing | Raw FASTQ.GZ | Start from raw reads |
+| `1` | Trimming | Clean FASTQ.GZ | Pre-trimmed reads available |
+| `2` | Trimming + Assembly | Clean FASTQ.GZ + Contigs | Pre-assembled contigs available |
+| `3` | Trimming + Assembly + Binning | Clean FASTQ.GZ + Contigs + mMAGs | Pre-binned mMAGs available |
 
-> [!NOTE]
-> The trimming tool and assembler are selected and validated automatically based on `--read-type`.
+Here, **clean reads** refers to reads that you consider already trimmed; at `--skip-level 1` or higher, Metalink uses the supplied FASTQ files directly and does not run `fastp` or `fastplong`.
 
 #### Advanced skip-level use cases
 
-Metalink's built-in assembler and binner combinations cover the most common scenarios (MEGAHIT, SPAdes, metaFlye; MetaBAT2, MaxBin2, CONCOCT). For workflows that require tools or parameters not directly exposed by Metalink, use `--skip-level` to input externally generated results and continue with Metalink's downstream taxonomy, function, and integration analyses.
+Metalink's built-in assembler (MEGAHIT, SPAdes, and metaFlye) and binner combinations (MetaBAT2, MaxBin2, CONCOCT, MetaBinner, COMEBin, SemiBin2, VAMB, MetaDecoder, and MetaCAT) cover the most common scenarios. For workflows that require tools or parameters not directly exposed by Metalink, use `--skip-level` to input externally generated results and continue with Metalink's downstream taxonomy, function, and integration analyses.
 
 | Use case | Skip-level | What you provide | Metalink mode | What Metalink does |
 |----------|-----------|------------------|---------------|-------------------|
@@ -546,7 +614,7 @@ Metalink's built-in assembler and binner combinations cover the most common scen
 | **Metatranscriptome read mapping to MAGs** | `3` | Pre-binned mMAGs (from external binner) + metatranscriptome reads | `pmr` | Skips trimming, assembly, and binning; maps reads to provided mMAGs and performs project-level MAG + read analysis |
 | **External/custom mMAG collections across samples** | `3` | Reads + contigs + custom mMAG directory (shared or per-sample) | `pmr --mags m`/`vm` | Analyzes a user-supplied mMAG collection across all samples (see below) |
 
-**Custom mMAG collections in `pmr` (`--mags m`/`vm`)**: `mMAG_dir` accepts mMAGs from **any source** — e.g. a reference genome collection or a mixed mMAG set shared by all samples — enabling cross-sample analysis of a custom genome collection. The mMAG contig IDs do not need to match the sample's contigs, but must be unique across the genomes within one `mMAG_dir`. vMAGs cannot be supplied externally. See [Custom mMAG collections in pmr](README_DETAIL.md#advanced-skip-level-use-cases) for details.
+**Custom mMAG collections in `pmr` (`--mags m`/`vm`)**: `mMAG_dir` accepts mMAGs from **any source** — e.g. a reference genome collection or a mixed mMAG set shared by all samples — enabling cross-sample analysis of a custom genome collection. Unlike the other modes, `pmr` does not require mMAG contig IDs to match the sample's contigs, but contig IDs must be unique across all genomes within each `mMAG_dir`. vMAGs cannot be supplied externally. See [Custom mMAG collections in pmr](README_DETAIL.md#advanced-skip-level-use-cases) for details.
 
 > [!TIP]
 >- For hybrid assembly, generate contigs with your preferred tool, then supply them in the TSV's `contig_file` column and run with `--skip-level 2`.
@@ -577,7 +645,7 @@ Metalink uses `--read-type` to select between paired-end, single-end, and long-r
 
 | `--read-type` | Trimming | Assembly (default) | Use case |
 |---------------|----------|-------------------|----------|
-| `paired` (default) | `fastp` | `megahit` or `spades` (`--meta` for metaSPAdes) | Illumina paired-end |
+| `paired` (default) | `fastp` | `megahit` (`spades` optional, with `--meta` for metaSPAdes) | Illumina paired-end |
 | `single` | `fastp` | `megahit` | Illumina single-end |
 | `paired-rna` | `fastp` | `spades` (`"--rna"` for rnaSPAdes) | Paired-end RNA short reads |
 | `single-rna` | `fastp` | `spades` (`"--rna"` for rnaSPAdes) | Single-end RNA short reads |
@@ -638,8 +706,8 @@ metalink r -i mt_samples_rrnaremoved.tsv -d db_dir -w out_dir --skip-level 1 --r
 
 For assembly-based modes, Metalink automatically selects the appropriate tools based on `--read-type`:
 
-- **Trimming**: `fastplong` is used for all long-read types (instead of `fastp`).
-- **Assembly**: `metaFlye` is automatically selected (instead of `MEGAHIT` / `SPAdes`).
+- **Trimming**: `fastplong` is used for all long-read types.
+- **Assembly**: `metaFlye` is automatically selected.
 
 ```bash
 # PacBio HiFi assembly + contig analysis
@@ -670,7 +738,7 @@ metalink r -i sample.tsv -d db_dir -w out_dir -j 20
 metalink r -i sample.tsv -d db_dir -w out_dir -j 20 --ri
 ```
 
-Snakemake tracks completion via output file timestamps. If a job was interrupted (partial BAM, incomplete log), simply re-run the same command and Snakemake will detect and re-execute only the affected rules.
+Snakemake tracks completion via output file timestamps. If a job was interrupted, simply re-run the same command and Snakemake will detect and re-execute only the affected rules.
 
 > [!WARNING]
 > **Unlock before resuming an interrupted run**: If a previous run was killed abruptly (e.g., `Ctrl+C`, cluster preemption, or system crash), Snakemake may leave a lock file in `.snakemake/locks/`, causing subsequent runs to fail with an error such as `Error: Directory cannot be locked`. In this case, unlock the directory before resuming:
@@ -698,7 +766,7 @@ If you use Metalink in your research, please cite:
 
 > Li et al. (2026). Metalink: Joint taxonomic and functional profiling of metagenomes and metatranscriptomes across resolution scales. *bioRxiv*. https://doi.org/10.64898/2026.10.13.759005
 
-Additionally, please cite the underlying tools and databases used in your analysis. See [README_DETAIL.md](README_DETAIL.md) for the complete list of software references.
+Additionally, see [README_DETAIL.md](README_DETAIL.md) for the complete list of software references, and please cite these tools used in your analysis.
 
 ## License
 

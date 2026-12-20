@@ -1,0 +1,13 @@
+name: metalink-metadecoder-1.2.2
+channels:
+  - conda-forge
+  - bioconda
+dependencies:
+  - python =3.11
+  - numpy
+  - scipy
+  - scikit-learn
+  - threadpoolctl
+  - pip
+  - pip:
+      - https://github.com/liu-congcong/MetaDecoder/releases/download/v1.2.2/metadecoder-1.2.2-py3-none-any.whl

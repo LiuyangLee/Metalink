@@ -41,8 +41,8 @@ rule vmc_sample_05_merge_tax_fun_depth:
         contigs_depth = path + 'results/b-sample/07_contigs/contigs_filter_depth/{sample}',
         contigs_ffn_length = path + 'results/b-sample/07_contigs/contigs_ffn_length/{sample}',
         reads_length = path + 'results/b-sample/01_trim_stats/{sample}_trimmed_1.fastq.stats',
-        contigs_ORF_loci = path + 'results/b-sample/07_contigs/contigs_ORF_loci/{sample}',
-        mags_ORF_loci = path + 'results/b-sample/08_gather_bin_high_quality/bin_ORF_loci/{sample}',
+        contigs_orf_loci = path + 'results/b-sample/07_contigs/contigs_orf_loci/{sample}',
+        mags_ORF_loci = path + 'results/b-sample/08_gather_bin_high_quality/bin_orf_loci/{sample}',
         vMAGs_summar_mk = path + 'markers/v-sample/10_summary/{sample}.mk',
         bin_orf_depth = path + 'results/b-sample/08_gather_bin_high_quality/bin_orf_depth/{sample}' if gene_depth_source == "orf" else [],
         contigs_orf_depth = path + 'results/b-sample/07_contigs/contigs_orf_depth/{sample}' if gene_depth_source == "orf" else [],
@@ -136,7 +136,7 @@ rule vmc_sample_05_merge_tax_fun_depth:
         fi
 
         vMAGs_miss=""
-        for f in {input.contigs_ORF_loci} {input.mags_ORF_loci} \
+        for f in {input.contigs_orf_loci} {input.mags_ORF_loci} \
                 {params.vMAGs_tax_detail} {params.vMAGs_ffn_length} {params.vMAGs_contig_length}; do
             [ -s "$f" ] || vMAGs_miss="$vMAGs_miss $f"
         done
@@ -256,7 +256,7 @@ rule vmc_sample_05_merge_tax_fun_depth:
                 --in_contig_fun_detail {params.contigs_fun_detail} \
                 --in_contig_ffn_length {input.contigs_ffn_length} \
                 --in_contig_depth {input.contigs_depth} \
-                --in_contigs_ORF_loci {input.contigs_ORF_loci} \
+                --in_contigs_orf_loci {input.contigs_orf_loci} \
                 --in_vMAGs_tax_detail {params.vMAGs_tax_detail_filter} \
                 --in_vMAGs_ffn_length {params.vMAGs_ffn_length} \
                 --in_vMAGs_contig_length {params.vMAGs_contig_length} \
@@ -305,7 +305,7 @@ rule vmc_sample_05_merge_tax_fun_depth:
                 --in_MAGs_ffn_length {input.MAGs_ffn_length} \
                 --in_contig_ffn_length {input.contigs_ffn_length} \
                 --in_contig_depth {input.contigs_depth} \
-                --in_contigs_ORF_loci {input.contigs_ORF_loci} \
+                --in_contigs_orf_loci {input.contigs_orf_loci} \
                 --in_mags_ORF_loci {input.mags_ORF_loci} \
                 --in_vMAGs_tax_detail {params.vMAGs_tax_detail_filter} \
                 --in_vMAGs_ffn_length {params.vMAGs_ffn_length} \

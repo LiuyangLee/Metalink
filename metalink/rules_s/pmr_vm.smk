@@ -4,9 +4,7 @@
  * @LastEditors: LiuyangLi
  * @LastEditTime: 2026-09-20
  * @FilePath: pmr_vm.smk
- * @Description: merged-reference reads chain for pmr --mags vm (project-level
- *   mMAGs + vMAGs): one build_ref, one index, one mapping, one coverm run, and
- *   one integrated downstream chain (no m/v split).
+ * @Description: merged-reference reads chain for pmr --mags vm: one shared reference, BAM or AEMB quantification, and one integrated downstream chain (no m/v split).
  */
 '''
 import os
@@ -27,7 +25,11 @@ folder_checks = [
 for item in folder_checks:
     if not os.path.isdir(item): os.mkdir(item)
 
-pmr_vm_sample_mapping_method = config["Params_pmr_vm_sample"]["03_mapping"]["method"]
+pmr_vm_sample_mapping_method = config["Params_pmr_vm_sample"].get("03_mapping", {}).get("method", "minibwa")
+pmr_vm_depth_prefix = '03_aemb' if pmr_depth_source == 'aemb' else '03_coverm'
+pmr_vm_mags_depth_path = path + 'results/pmr_vm-sample/' + pmr_vm_depth_prefix + '_MAGs/{project}/{sample}.tsv'
+pmr_vm_contigs_depth_path = path + 'results/pmr_vm-sample/' + pmr_vm_depth_prefix + '_contigs/{project}/{sample}.tsv'
+pmr_vm_orf_depth_path = path + 'results/pmr_vm-sample/' + ('03_aemb_orf_depth' if pmr_depth_source == 'aemb' else '03_orf_depth') + '/{project}/{sample}'
 gene_depth_source = config["Params_b_sample"]["09_gene_depth"]["gene_depth_source"]
 #pmr_vm_sample_mapping_method=bwamem,bwamem2,strobealign,minibwa
 def _pmr_vm_get_mk(wildcards, rule_type):
@@ -211,7 +213,7 @@ rule pmr_vm_project_02_mask_viral:
         m_gated_list = path + 'results/pmr_vm-project/02_quality_gate/{project}.mMAGs_dRep.gated.list',
         v_gated_list = path + 'results/pmr_vm-project/02_quality_gate/{project}.vMAGs_gated.list',
         mk_v10 = expand(path + 'markers/v-sample/10_summary/{sample}.mk', sample=SAMPLE_INDEX),
-        orf_loci = expand(path + 'results/b-sample/08_gather_bin_high_quality/bin_ORF_loci/{sample}', sample=SAMPLE_INDEX),
+        orf_loci = expand(path + 'results/b-sample/08_gather_bin_high_quality/bin_orf_loci/{sample}', sample=SAMPLE_INDEX),
     output:
         masked_dir = directory(path + 'results/pmr_vm-project/02_quality_gate/{project}.mMAGs_masked_genomes'),
         intervals = path + 'results/pmr_vm-project/02_quality_gate/{project}.viral_intervals.bed',
@@ -339,399 +341,400 @@ rule pmr_vm_project_03_build_ref:
         touch {output.mk}
         """
 
-rule pmr_vm_project_03_index_bwamem:
-    input:
-        mMAGs_vMAGs = path + 'results/pmr_vm-project/03_index/{project}.mMAGs_vMAGs.fna',
-    output:
-        mk = path + 'markers/pmr_vm-project/03_index/bwamem/{project}.mk',
-    params:
-        prefix = path + 'results/pmr_vm-project/03_index/bwamem/{project}.mMAGs_vMAGs',
-    conda:
-        config["conda_envs"]["metalink-main"]
-    priority: 1
-    threads: config["Params_pmr_vm_sample"]["03_mapping"]["threads"]
-    log:
-        path + 'logs/pmr_vm-project/03_index/bwamem/{project}.03_index.log'
-    benchmark:
-        path + 'benchmarks/pmr_vm-project/03_index/bwamem/{project}.03_index.benchmark'
-    shell:
-        """
-        mkdir -p $(dirname {params.prefix}) 2> {log}
-        bwa index -p {params.prefix} {input.mMAGs_vMAGs} 2>> {log}
-        touch {output.mk}
-        """
+if pmr_depth_source == 'bam':
+    rule pmr_vm_project_03_index_bwamem:
+        input:
+            mMAGs_vMAGs = path + 'results/pmr_vm-project/03_index/{project}.mMAGs_vMAGs.fna',
+        output:
+            mk = path + 'markers/pmr_vm-project/03_index/bwamem/{project}.mk',
+        params:
+            prefix = path + 'results/pmr_vm-project/03_index/bwamem/{project}.mMAGs_vMAGs',
+        conda:
+            config["conda_envs"]["metalink-main"]
+        priority: 1
+        threads: config["Params_pmr_vm_sample"]["03_mapping"]["threads"]
+        log:
+            path + 'logs/pmr_vm-project/03_index/bwamem/{project}.03_index.log'
+        benchmark:
+            path + 'benchmarks/pmr_vm-project/03_index/bwamem/{project}.03_index.benchmark'
+        shell:
+            """
+            mkdir -p $(dirname {params.prefix}) 2> {log}
+            bwa index -p {params.prefix} {input.mMAGs_vMAGs} 2>> {log}
+            touch {output.mk}
+            """
 
-rule pmr_vm_sample_03_mapping_bwamem:
-    input:
-        r_s = path + 'results/b-sample/01_trim/{sample}_trimmed_s.fastq.gz',
-        mk = path + 'markers/pmr_vm-project/03_index/bwamem/{project}.mk',
-    output:
-        bam = path + 'results/pmr_vm-sample/03_mapping/bwamem/{project}/{sample}.bam',
-        mk = path + 'markers/pmr_vm-sample/03_mapping/bwamem/{project}/{sample}.mk',
-    params:
-        prefix = path + 'results/pmr_vm-project/03_index/bwamem/{project}.mMAGs_vMAGs',
-        sort_mem = config["Params_pmr_vm_sample"]["03_mapping"].get("samtools_sort_mem", "2G"),
-        mapping_extra_args = config["Params_pmr_vm_sample"]["03_mapping"]["extra_args"],
-    conda:
-        config["conda_envs"]["metalink-main"]
-    priority: 60
-    threads: config["Params_pmr_vm_sample"]["03_mapping"]["threads"]
-    log:
-        path + 'logs/pmr_vm-sample/03_mapping/bwamem/{project}/{sample}.03_mapping.log'
-    benchmark:
-        path + 'benchmarks/pmr_vm-sample/03_mapping/bwamem/{project}/{sample}.03_mapping.benchmark'
-    shell:
-        """
-        (bwa mem -t {threads} {params.mapping_extra_args} {params.prefix} {input.r_s} \
-            2> {log} \
-            | samtools view -bS -h -@ {threads} \
-            2>> {log} \
-            | samtools sort -@ {threads} -m {params.sort_mem} \
-            -o {output.bam}) >> {log} 2>&1
-        touch {output.mk}
-        """
+    rule pmr_vm_sample_03_mapping_bwamem:
+        input:
+            r_s = path + 'results/b-sample/01_trim/{sample}_trimmed_s.fastq.gz',
+            mk = path + 'markers/pmr_vm-project/03_index/bwamem/{project}.mk',
+        output:
+            bam = path + 'results/pmr_vm-sample/03_mapping/bwamem/{project}/{sample}.bam',
+            mk = path + 'markers/pmr_vm-sample/03_mapping/bwamem/{project}/{sample}.mk',
+        params:
+            prefix = path + 'results/pmr_vm-project/03_index/bwamem/{project}.mMAGs_vMAGs',
+            sort_mem = config["Params_pmr_vm_sample"]["03_mapping"].get("samtools_sort_mem", "2G"),
+            mapping_extra_args = config["Params_pmr_vm_sample"]["03_mapping"]["extra_args"],
+        conda:
+            config["conda_envs"]["metalink-main"]
+        priority: 60
+        threads: config["Params_pmr_vm_sample"]["03_mapping"]["threads"]
+        log:
+            path + 'logs/pmr_vm-sample/03_mapping/bwamem/{project}/{sample}.03_mapping.log'
+        benchmark:
+            path + 'benchmarks/pmr_vm-sample/03_mapping/bwamem/{project}/{sample}.03_mapping.benchmark'
+        shell:
+            """
+            (bwa mem -t {threads} {params.mapping_extra_args} {params.prefix} {input.r_s} \
+                2> {log} \
+                | samtools view -bS -h -@ {threads} \
+                2>> {log} \
+                | samtools sort -@ {threads} -m {params.sort_mem} \
+                -o {output.bam}) >> {log} 2>&1
+            touch {output.mk}
+            """
 
-rule pmr_vm_project_03_index_bwamem2:
-    input:
-        mMAGs_vMAGs = path + 'results/pmr_vm-project/03_index/{project}.mMAGs_vMAGs.fna',
-    output:
-        mk = path + 'markers/pmr_vm-project/03_index/bwamem2/{project}.mk',
-    params:
-        prefix = path + 'results/pmr_vm-project/03_index/bwamem2/{project}.mMAGs_vMAGs',
-    conda:
-        config["conda_envs"]["metalink-main"]
-    priority: 1
-    threads: config["Params_pmr_vm_sample"]["03_mapping"]["threads"]
-    log:
-        path + 'logs/pmr_vm-project/03_index/bwamem2/{project}.03_index.log'
-    benchmark:
-        path + 'benchmarks/pmr_vm-project/03_index/bwamem2/{project}.03_index.benchmark'
-    shell:
-        """
-        mkdir -p $(dirname {params.prefix}) 2> {log}
-        bwa-mem2 index -p {params.prefix} {input.mMAGs_vMAGs} >> {log} 2>&1
-        touch {output.mk}
-        """
+    rule pmr_vm_project_03_index_bwamem2:
+        input:
+            mMAGs_vMAGs = path + 'results/pmr_vm-project/03_index/{project}.mMAGs_vMAGs.fna',
+        output:
+            mk = path + 'markers/pmr_vm-project/03_index/bwamem2/{project}.mk',
+        params:
+            prefix = path + 'results/pmr_vm-project/03_index/bwamem2/{project}.mMAGs_vMAGs',
+        conda:
+            config["conda_envs"]["metalink-main"]
+        priority: 1
+        threads: config["Params_pmr_vm_sample"]["03_mapping"]["threads"]
+        log:
+            path + 'logs/pmr_vm-project/03_index/bwamem2/{project}.03_index.log'
+        benchmark:
+            path + 'benchmarks/pmr_vm-project/03_index/bwamem2/{project}.03_index.benchmark'
+        shell:
+            """
+            mkdir -p $(dirname {params.prefix}) 2> {log}
+            bwa-mem2 index -p {params.prefix} {input.mMAGs_vMAGs} >> {log} 2>&1
+            touch {output.mk}
+            """
 
-rule pmr_vm_sample_03_mapping_bwamem2:
-    input:
-        r_s = path + 'results/b-sample/01_trim/{sample}_trimmed_s.fastq.gz',
-        mk = path + 'markers/pmr_vm-project/03_index/bwamem2/{project}.mk',
-    output:
-        bam = path + 'results/pmr_vm-sample/03_mapping/bwamem2/{project}/{sample}.bam',
-        mk = path + 'markers/pmr_vm-sample/03_mapping/bwamem2/{project}/{sample}.mk',
-    params:
-        prefix = path + 'results/pmr_vm-project/03_index/bwamem2/{project}.mMAGs_vMAGs',
-        sort_mem = config["Params_pmr_vm_sample"]["03_mapping"].get("samtools_sort_mem", "2G"),
-        mapping_extra_args = config["Params_pmr_vm_sample"]["03_mapping"]["extra_args"],
-    conda:
-        config["conda_envs"]["metalink-main"]
-    priority: 60
-    threads: config["Params_pmr_vm_sample"]["03_mapping"]["threads"]
-    log:
-        path + 'logs/pmr_vm-sample/03_mapping/bwamem2/{project}/{sample}.03_mapping.log'
-    benchmark:
-        path + 'benchmarks/pmr_vm-sample/03_mapping/bwamem2/{project}/{sample}.03_mapping.benchmark'
-    shell:
-        """
-        (bwa-mem2 mem -t {threads} {params.mapping_extra_args} {params.prefix} {input.r_s} \
-            2> {log} \
-            | samtools view -bS -h -@ {threads} \
-            2>> {log} \
-            | samtools sort -@ {threads} -m {params.sort_mem} \
-            -o {output.bam}) >> {log} 2>&1
-        touch {output.mk}
-        """
+    rule pmr_vm_sample_03_mapping_bwamem2:
+        input:
+            r_s = path + 'results/b-sample/01_trim/{sample}_trimmed_s.fastq.gz',
+            mk = path + 'markers/pmr_vm-project/03_index/bwamem2/{project}.mk',
+        output:
+            bam = path + 'results/pmr_vm-sample/03_mapping/bwamem2/{project}/{sample}.bam',
+            mk = path + 'markers/pmr_vm-sample/03_mapping/bwamem2/{project}/{sample}.mk',
+        params:
+            prefix = path + 'results/pmr_vm-project/03_index/bwamem2/{project}.mMAGs_vMAGs',
+            sort_mem = config["Params_pmr_vm_sample"]["03_mapping"].get("samtools_sort_mem", "2G"),
+            mapping_extra_args = config["Params_pmr_vm_sample"]["03_mapping"]["extra_args"],
+        conda:
+            config["conda_envs"]["metalink-main"]
+        priority: 60
+        threads: config["Params_pmr_vm_sample"]["03_mapping"]["threads"]
+        log:
+            path + 'logs/pmr_vm-sample/03_mapping/bwamem2/{project}/{sample}.03_mapping.log'
+        benchmark:
+            path + 'benchmarks/pmr_vm-sample/03_mapping/bwamem2/{project}/{sample}.03_mapping.benchmark'
+        shell:
+            """
+            (bwa-mem2 mem -t {threads} {params.mapping_extra_args} {params.prefix} {input.r_s} \
+                2> {log} \
+                | samtools view -bS -h -@ {threads} \
+                2>> {log} \
+                | samtools sort -@ {threads} -m {params.sort_mem} \
+                -o {output.bam}) >> {log} 2>&1
+            touch {output.mk}
+            """
 
-rule pmr_vm_project_03_index_minibwa:
-    input:
-        mMAGs_vMAGs = path + 'results/pmr_vm-project/03_index/{project}.mMAGs_vMAGs.fna',
-    output:
-        mk = path + 'markers/pmr_vm-project/03_index/minibwa/{project}.mk',
-    params:
-        prefix = path + 'results/pmr_vm-project/03_index/minibwa/{project}.mMAGs_vMAGs',
-    conda:
-        config["conda_envs"]["metalink-main"]
-    priority: 1
-    threads: config["Params_pmr_vm_sample"]["03_mapping"]["threads"]
-    log:
-        path + 'logs/pmr_vm-project/03_index/minibwa/{project}.03_index.log'
-    benchmark:
-        path + 'benchmarks/pmr_vm-project/03_index/minibwa/{project}.03_index.benchmark'
-    shell:
-        """
-        mkdir -p $(dirname {params.prefix}) 2> {log}
-        minibwa index {input.mMAGs_vMAGs} {params.prefix} -t {threads} 2>> {log}
-        touch {output.mk}
-        """
+    rule pmr_vm_project_03_index_minibwa:
+        input:
+            mMAGs_vMAGs = path + 'results/pmr_vm-project/03_index/{project}.mMAGs_vMAGs.fna',
+        output:
+            mk = path + 'markers/pmr_vm-project/03_index/minibwa/{project}.mk',
+        params:
+            prefix = path + 'results/pmr_vm-project/03_index/minibwa/{project}.mMAGs_vMAGs',
+        conda:
+            config["conda_envs"]["metalink-main"]
+        priority: 1
+        threads: config["Params_pmr_vm_sample"]["03_mapping"]["threads"]
+        log:
+            path + 'logs/pmr_vm-project/03_index/minibwa/{project}.03_index.log'
+        benchmark:
+            path + 'benchmarks/pmr_vm-project/03_index/minibwa/{project}.03_index.benchmark'
+        shell:
+            """
+            mkdir -p $(dirname {params.prefix}) 2> {log}
+            minibwa index {input.mMAGs_vMAGs} {params.prefix} -t {threads} 2>> {log}
+            touch {output.mk}
+            """
 
-rule pmr_vm_sample_03_mapping_minibwa:
-    input:
-        r_s = path + 'results/b-sample/01_trim/{sample}_trimmed_s.fastq.gz',
-        mk = path + 'markers/pmr_vm-project/03_index/minibwa/{project}.mk',
-    output:
-        bam = path + 'results/pmr_vm-sample/03_mapping/minibwa/{project}/{sample}.bam',
-        mk = path + 'markers/pmr_vm-sample/03_mapping/minibwa/{project}/{sample}.mk',
-    params:
-        prefix = path + 'results/pmr_vm-project/03_index/minibwa/{project}.mMAGs_vMAGs',
-        sort_mem = config["Params_pmr_vm_sample"]["03_mapping"].get("samtools_sort_mem", "2G"),
-        mapping_extra_args = config["Params_pmr_vm_sample"]["03_mapping"]["extra_args"],
-    conda:
-        config["conda_envs"]["metalink-main"]
-    priority: 60
-    threads: config["Params_pmr_vm_sample"]["03_mapping"]["threads"]
-    log:
-        path + 'logs/pmr_vm-sample/03_mapping/minibwa/{project}/{sample}.03_mapping.log'
-    benchmark:
-        path + 'benchmarks/pmr_vm-sample/03_mapping/minibwa/{project}/{sample}.03_mapping.benchmark'
-    shell:
-        """
-        (minibwa map -t {threads} {params.mapping_extra_args} \
-            {params.prefix} \
-            {input.r_s} \
-            2> {log} \
-            | samtools view -bS -h -@ {threads} \
-            2>> {log} \
-            | samtools sort -@ {threads} -m {params.sort_mem} \
-            -o {output.bam}) >> {log} 2>&1
-        touch {output.mk}
-        """
+    rule pmr_vm_sample_03_mapping_minibwa:
+        input:
+            r_s = path + 'results/b-sample/01_trim/{sample}_trimmed_s.fastq.gz',
+            mk = path + 'markers/pmr_vm-project/03_index/minibwa/{project}.mk',
+        output:
+            bam = path + 'results/pmr_vm-sample/03_mapping/minibwa/{project}/{sample}.bam',
+            mk = path + 'markers/pmr_vm-sample/03_mapping/minibwa/{project}/{sample}.mk',
+        params:
+            prefix = path + 'results/pmr_vm-project/03_index/minibwa/{project}.mMAGs_vMAGs',
+            sort_mem = config["Params_pmr_vm_sample"]["03_mapping"].get("samtools_sort_mem", "2G"),
+            mapping_extra_args = config["Params_pmr_vm_sample"]["03_mapping"]["extra_args"],
+        conda:
+            config["conda_envs"]["metalink-main"]
+        priority: 60
+        threads: config["Params_pmr_vm_sample"]["03_mapping"]["threads"]
+        log:
+            path + 'logs/pmr_vm-sample/03_mapping/minibwa/{project}/{sample}.03_mapping.log'
+        benchmark:
+            path + 'benchmarks/pmr_vm-sample/03_mapping/minibwa/{project}/{sample}.03_mapping.benchmark'
+        shell:
+            """
+            (minibwa map -t {threads} {params.mapping_extra_args} \
+                {params.prefix} \
+                {input.r_s} \
+                2> {log} \
+                | samtools view -bS -h -@ {threads} \
+                2>> {log} \
+                | samtools sort -@ {threads} -m {params.sort_mem} \
+                -o {output.bam}) >> {log} 2>&1
+            touch {output.mk}
+            """
 
-rule pmr_vm_project_03_index_strobealign:
-    input:
-        mMAGs_vMAGs = path + 'results/pmr_vm-project/03_index/{project}.mMAGs_vMAGs.fna',
-        r_s = expand(path + 'results/b-sample/01_trim/{sample}_trimmed_s.fastq.gz', sample=SAMPLE_INDEX),
-    output:
-        mk = path + 'markers/pmr_vm-project/03_index/strobealign/{project}.mk',
-    params:
-        len_lst = path + 'results/pmr_vm-project/03_index/strobealign/{project}.unique_scaled_length.txt',
-    conda:
-        config["conda_envs"]["metalink-main"]
-    threads: config["Params_pmr_vm_sample"]["03_mapping"]["threads"]
-    log:
-        path + 'logs/pmr_vm-project/03_index/strobealign/{project}.03_index.log'
-    benchmark:
-        path + 'benchmarks/pmr_vm-project/03_index/strobealign/{project}.03_index.benchmark'
-    shell:
-        """
-        mkdir -p $(dirname {params.len_lst}) 2> {log}
+    rule pmr_vm_project_03_index_strobealign:
+        input:
+            mMAGs_vMAGs = path + 'results/pmr_vm-project/03_index/{project}.mMAGs_vMAGs.fna',
+            r_s = expand(path + 'results/b-sample/01_trim/{sample}_trimmed_s.fastq.gz', sample=SAMPLE_INDEX),
+        output:
+            mk = path + 'markers/pmr_vm-project/03_index/strobealign/{project}.mk',
+        params:
+            len_lst = path + 'results/pmr_vm-project/03_index/strobealign/{project}.unique_scaled_length.txt',
+        conda:
+            config["conda_envs"]["metalink-main"]
+        threads: config["Params_pmr_vm_sample"]["03_mapping"]["threads"]
+        log:
+            path + 'logs/pmr_vm-project/03_index/strobealign/{project}.03_index.log'
+        benchmark:
+            path + 'benchmarks/pmr_vm-project/03_index/strobealign/{project}.03_index.benchmark'
+        shell:
+            """
+            mkdir -p $(dirname {params.len_lst}) 2> {log}
 
-        function process_number() {{
-            local num=${{1:-0}}
-            if   (( num <= 70 )); then echo 50
-            elif (( num <= 90 )); then echo 75
-            elif (( num <= 110 )); then echo 100
-            elif (( num <= 135 )); then echo 125
-            elif (( num <= 175 )); then echo 150
-            elif (( num <= 375 )); then echo 250
-            else echo 400
-            fi
-        }}
+            function process_number() {{
+                local num=${{1:-0}}
+                if   (( num <= 70 )); then echo 50
+                elif (( num <= 90 )); then echo 75
+                elif (( num <= 110 )); then echo 100
+                elif (( num <= 135 )); then echo 125
+                elif (( num <= 175 )); then echo 150
+                elif (( num <= 375 )); then echo 250
+                else echo 400
+                fi
+            }}
 
-        for fq in {input.r_s}
-        do
-            Length=`seqkit head -n 1000 $fq \
-                |seqkit fx2tab -l | cut -f 2 | awk '{{ if (length > max) max = length }} END {{ print max }}'`
+            for fq in {input.r_s}
+            do
+                Length=`seqkit head -n 1000 $fq \
+                    |seqkit fx2tab -l | cut -f 2 | awk '{{ if (length > max) max = length }} END {{ print max }}'`
+                ScaledLength=$(process_number $Length)
+                echo $ScaledLength
+            done > {params.len_lst} 2>> {log}
+
+            sort -nu {params.len_lst} -o {params.len_lst} 2>> {log}
+
+            for L in $(cat {params.len_lst}); do
+                strobealign --create-index -t {threads} -r $L {input.mMAGs_vMAGs}
+            done >> {log} 2>&1
+
+            touch {output.mk}
+            """
+
+    rule pmr_vm_sample_03_mapping_strobealign:
+        input:
+            r_s = path + 'results/b-sample/01_trim/{sample}_trimmed_s.fastq.gz',
+            mk = path + 'markers/pmr_vm-project/03_index/strobealign/{project}.mk',
+        output:
+            bam = path + 'results/pmr_vm-sample/03_mapping/strobealign/{project}/{sample}.bam',
+            mk = path + 'markers/pmr_vm-sample/03_mapping/strobealign/{project}/{sample}.mk',
+        params:
+            mMAGs_vMAGs = path + 'results/pmr_vm-project/03_index/{project}.mMAGs_vMAGs.fna',
+            sort_mem = config["Params_pmr_vm_sample"]["03_mapping"].get("samtools_sort_mem", "2G"),
+            mapping_extra_args = config["Params_pmr_vm_sample"]["03_mapping"]["extra_args"],
+        conda:
+            config["conda_envs"]["metalink-main"]
+        priority: 60
+        threads: config["Params_pmr_vm_sample"]["03_mapping"]["threads"]
+        log:
+            path + 'logs/pmr_vm-sample/03_mapping/strobealign/{project}/{sample}.03_mapping.log'
+        benchmark:
+            path + 'benchmarks/pmr_vm-sample/03_mapping/strobealign/{project}/{sample}.03_mapping.benchmark'
+        shell:
+            """
+            function process_number() {{
+                local num=${{1:-0}}
+                if   (( num <= 70 )); then echo 50
+                elif (( num <= 90 )); then echo 75
+                elif (( num <= 110 )); then echo 100
+                elif (( num <= 135 )); then echo 125
+                elif (( num <= 175 )); then echo 150
+                elif (( num <= 375 )); then echo 250
+                else echo 400
+                fi
+            }}
+            Length=`seqkit head -n 1000 {input.r_s} | seqkit fx2tab -l | cut -f 2 | awk '{{ if (length > max) max = length }} END {{ print max }}'`
             ScaledLength=$(process_number $Length)
-            echo $ScaledLength
-        done > {params.len_lst} 2>> {log}
+            (strobealign --use-index -t {threads} -r $ScaledLength {params.mapping_extra_args} {params.mMAGs_vMAGs} {input.r_s} \
+                2> {log} \
+                | samtools sort -@ {threads} -m {params.sort_mem} -o {output.bam}) >> {log} 2>&1
+            touch {output.mk}
+            """
 
-        sort -nu {params.len_lst} -o {params.len_lst} 2>> {log}
+    rule pmr_vm_sample_03_coverm_MAGs:
+        input:
+            mk = pmr_vm_get_03_mapping_rule_mk,
+            bam = path + 'results/pmr_vm-sample/03_mapping/' + pmr_vm_sample_mapping_method + '/{project}/{sample}.bam',
+        output:
+            out_coverm = path + 'results/pmr_vm-sample/03_coverm_MAGs/{project}/{sample}.tsv',
+        threads: config["Params_pmr_vm_sample"]["03_coverm_MAGs"]["threads"]
+        conda:
+            config["conda_envs"]["metalink-main"]
+        priority: 80
+        params:
+            genomes_dir = path + 'results/pmr_vm-project/03_index/{project}.mMAGs_vMAGs_genomes',
+            genometype = "fna",
+            method = config["Params_pmr_vm_sample"]["03_coverm_MAGs"]["method"],
+            min_read_percent_identity = config["Params_pmr_vm_sample"]["03_coverm_MAGs"]["min_read_percent_identity"],
+            min_read_aligned_length = config["Params_pmr_vm_sample"]["03_coverm_MAGs"]["min_read_aligned_length"],
+            contig_end_exclusion = config["Params_pmr_vm_sample"]["03_coverm_MAGs"]["contig_end_exclusion"],
+            extra_args = config["Params_pmr_vm_sample"]["03_coverm_MAGs"]["extra_args"],
+        log:
+            path + 'logs/pmr_vm-sample/03_coverm_MAGs/{project}/{sample}.03_coverm_MAGs.log'
+        benchmark:
+            path + 'benchmarks/pmr_vm-sample/03_coverm_MAGs/{project}/{sample}.03_coverm_MAGs.benchmark'
+        shell:
+            """
+            if [ -d "{params.genomes_dir}" ]; then
+                genomes_dir={params.genomes_dir}
+            else
+                echo "The directory genomes_dir is not exist."
+            fi > {log} 2>&1
 
-        for L in $(cat {params.len_lst}); do
-            strobealign --create-index -t {threads} -r $L {input.mMAGs_vMAGs}
-        done >> {log} 2>&1
+            if [ -z "$(ls -A $genomes_dir)" ]; then
+                echo "The directory genomes_dir is empty, pass."
+                touch {output.out_coverm}
+            else
+                echo "Calculating MAGs+vMAGs abundance..."
+                coverm genome \
+                    -t {threads} \
+                    -m {params.method} \
+                    --min-read-percent-identity {params.min_read_percent_identity} \
+                    --min-read-aligned-length {params.min_read_aligned_length} \
+                    --contig-end-exclusion {params.contig_end_exclusion} \
+                    --bam-files {input.bam} \
+                    --genome-fasta-directory $genomes_dir \
+                    -x {params.genometype} \
+                    -o {output.out_coverm} {params.extra_args}
+            fi >> {log} 2>&1
+            """
 
-        touch {output.mk}
-        """
-
-rule pmr_vm_sample_03_mapping_strobealign:
-    input:
-        r_s = path + 'results/b-sample/01_trim/{sample}_trimmed_s.fastq.gz',
-        mk = path + 'markers/pmr_vm-project/03_index/strobealign/{project}.mk',
-    output:
-        bam = path + 'results/pmr_vm-sample/03_mapping/strobealign/{project}/{sample}.bam',
-        mk = path + 'markers/pmr_vm-sample/03_mapping/strobealign/{project}/{sample}.mk',
-    params:
-        mMAGs_vMAGs = path + 'results/pmr_vm-project/03_index/{project}.mMAGs_vMAGs.fna',
-        sort_mem = config["Params_pmr_vm_sample"]["03_mapping"].get("samtools_sort_mem", "2G"),
-        mapping_extra_args = config["Params_pmr_vm_sample"]["03_mapping"]["extra_args"],
-    conda:
-        config["conda_envs"]["metalink-main"]
-    priority: 60
-    threads: config["Params_pmr_vm_sample"]["03_mapping"]["threads"]
-    log:
-        path + 'logs/pmr_vm-sample/03_mapping/strobealign/{project}/{sample}.03_mapping.log'
-    benchmark:
-        path + 'benchmarks/pmr_vm-sample/03_mapping/strobealign/{project}/{sample}.03_mapping.benchmark'
-    shell:
-        """
-        function process_number() {{
-            local num=${{1:-0}}
-            if   (( num <= 70 )); then echo 50
-            elif (( num <= 90 )); then echo 75
-            elif (( num <= 110 )); then echo 100
-            elif (( num <= 135 )); then echo 125
-            elif (( num <= 175 )); then echo 150
-            elif (( num <= 375 )); then echo 250
-            else echo 400
-            fi
-        }}
-        Length=`seqkit head -n 1000 {input.r_s} | seqkit fx2tab -l | cut -f 2 | awk '{{ if (length > max) max = length }} END {{ print max }}'`
-        ScaledLength=$(process_number $Length)
-        (strobealign --use-index -t {threads} -r $ScaledLength {params.mapping_extra_args} {params.mMAGs_vMAGs} {input.r_s} \
-            2> {log} \
-            | samtools sort -@ {threads} -m {params.sort_mem} -o {output.bam}) >> {log} 2>&1
-        touch {output.mk}
-        """
-
-rule pmr_vm_sample_03_coverm_MAGs:
-    input:
-        mk = pmr_vm_get_03_mapping_rule_mk,
-        bam = path + 'results/pmr_vm-sample/03_mapping/' + pmr_vm_sample_mapping_method + '/{project}/{sample}.bam',
-    output:
-        out_coverm = path + 'results/pmr_vm-sample/03_coverm_MAGs/{project}/{sample}.tsv',
-    threads: config["Params_pmr_vm_sample"]["03_coverm_MAGs"]["threads"]
-    conda:
-        config["conda_envs"]["metalink-main"]
-    priority: 80
-    params:
-        genomes_dir = path + 'results/pmr_vm-project/03_index/{project}.mMAGs_vMAGs_genomes',
-        genometype = "fna",
-        method = config["Params_pmr_vm_sample"]["03_coverm_MAGs"]["method"],
-        min_read_percent_identity = config["Params_pmr_vm_sample"]["03_coverm_MAGs"]["min_read_percent_identity"],
-        min_read_aligned_length = config["Params_pmr_vm_sample"]["03_coverm_MAGs"]["min_read_aligned_length"],
-        contig_end_exclusion = config["Params_pmr_vm_sample"]["03_coverm_MAGs"]["contig_end_exclusion"],
-        extra_args = config["Params_pmr_vm_sample"]["03_coverm_MAGs"]["extra_args"],
-    log:
-        path + 'logs/pmr_vm-sample/03_coverm_MAGs/{project}/{sample}.03_coverm_MAGs.log'
-    benchmark:
-        path + 'benchmarks/pmr_vm-sample/03_coverm_MAGs/{project}/{sample}.03_coverm_MAGs.benchmark'
-    shell:
-        """
-        if [ -d "{params.genomes_dir}" ]; then
-            genomes_dir={params.genomes_dir}
-        else
-            echo "The directory genomes_dir is not exist."
-        fi > {log} 2>&1
-
-        if [ -z "$(ls -A $genomes_dir)" ]; then
-            echo "The directory genomes_dir is empty, pass."
-            touch {output.out_coverm}
-        else
-            echo "Calculating MAGs+vMAGs abundance..."
-            coverm genome \
+    rule pmr_vm_sample_03_coverm_contigs:
+        priority: 80
+        input:
+            mk = pmr_vm_get_03_mapping_rule_mk,
+            bam = path + 'results/pmr_vm-sample/03_mapping/' + pmr_vm_sample_mapping_method + '/{project}/{sample}.bam',
+        output:
+            out_coverm = path + 'results/pmr_vm-sample/03_coverm_contigs/{project}/{sample}.tsv',
+        conda:
+            config["conda_envs"]["metalink-main"]
+        threads: config["Params_pmr_vm_sample"]["03_coverm_contigs"]["threads"]
+        params:
+            method = config["Params_pmr_vm_sample"]["03_coverm_contigs"]["method"],
+            min_read_percent_identity = config["Params_pmr_vm_sample"]["03_coverm_contigs"]["min_read_percent_identity"],
+            min_read_aligned_length = config["Params_pmr_vm_sample"]["03_coverm_contigs"]["min_read_aligned_length"],
+            contig_end_exclusion = config["Params_pmr_vm_sample"]["03_coverm_contigs"]["contig_end_exclusion"],
+            extra_args = config["Params_pmr_vm_sample"]["03_coverm_contigs"]["extra_args"],
+        log:
+            path + 'logs/pmr_vm-sample/03_coverm_contigs/{project}/{sample}.03_coverm_contigs.log'
+        benchmark:
+            path + 'benchmarks/pmr_vm-sample/03_coverm_contigs/{project}/{sample}.03_coverm_contigs.benchmark'
+        shell:
+            """
+            echo "Calculating genes abundance..." > {log} 2>&1
+            coverm contig \
                 -t {threads} \
                 -m {params.method} \
                 --min-read-percent-identity {params.min_read_percent_identity} \
                 --min-read-aligned-length {params.min_read_aligned_length} \
                 --contig-end-exclusion {params.contig_end_exclusion} \
+                --output-format dense \
                 --bam-files {input.bam} \
-                --genome-fasta-directory $genomes_dir \
-                -x {params.genometype} \
-                -o {output.out_coverm} {params.extra_args}
-        fi >> {log} 2>&1
-        """
-
-rule pmr_vm_sample_03_coverm_contigs:
-    priority: 80
-    input:
-        mk = pmr_vm_get_03_mapping_rule_mk,
-        bam = path + 'results/pmr_vm-sample/03_mapping/' + pmr_vm_sample_mapping_method + '/{project}/{sample}.bam',
-    output:
-        out_coverm = path + 'results/pmr_vm-sample/03_coverm_contigs/{project}/{sample}.tsv',
-    conda:
-        config["conda_envs"]["metalink-main"]
-    threads: config["Params_pmr_vm_sample"]["03_coverm_contigs"]["threads"]
-    params:
-        method = config["Params_pmr_vm_sample"]["03_coverm_contigs"]["method"],
-        min_read_percent_identity = config["Params_pmr_vm_sample"]["03_coverm_contigs"]["min_read_percent_identity"],
-        min_read_aligned_length = config["Params_pmr_vm_sample"]["03_coverm_contigs"]["min_read_aligned_length"],
-        contig_end_exclusion = config["Params_pmr_vm_sample"]["03_coverm_contigs"]["contig_end_exclusion"],
-        extra_args = config["Params_pmr_vm_sample"]["03_coverm_contigs"]["extra_args"],
-    log:
-        path + 'logs/pmr_vm-sample/03_coverm_contigs/{project}/{sample}.03_coverm_contigs.log'
-    benchmark:
-        path + 'benchmarks/pmr_vm-sample/03_coverm_contigs/{project}/{sample}.03_coverm_contigs.benchmark'
-    shell:
-        """
-        echo "Calculating genes abundance..." > {log} 2>&1
-        coverm contig \
-            -t {threads} \
-            -m {params.method} \
-            --min-read-percent-identity {params.min_read_percent_identity} \
-            --min-read-aligned-length {params.min_read_aligned_length} \
-            --contig-end-exclusion {params.contig_end_exclusion} \
-            --output-format dense \
-            --bam-files {input.bam} \
-            -o {output.out_coverm} {params.extra_args} >> {log} 2>&1
-        """
-
-if gene_depth_source == "orf":
-    rule pmr_vm_sample_03_orf_depth:
-        """Compute per-ORF mean depth from the combined mMAG+vMAG BAM and ORF coordinates."""
-        input:
-            bam = path + 'results/pmr_vm-sample/03_mapping/' + pmr_vm_sample_mapping_method + '/{project}/{sample}.bam',
-            host_ORF_loci = path + 'results/m-project/04_summary/{project}/bin_ORF_loci.gz',
-            virus_annotation = path + 'results/v-project/10_summary/' + pmr_vm_iphop_suffix + '/{project}/Virus_annotation_results.tsv',
-        output:
-            orf_depth = path + 'results/pmr_vm-sample/03_orf_depth/{project}/{sample}.tsv',
-            mMAG_orf_depth = path + 'results/pmr_vm-sample/03_orf_depth/{project}/{sample}.mMAG.tsv',
-            vMAG_orf_depth = path + 'results/pmr_vm-sample/03_orf_depth/{project}/{sample}.vMAG.tsv',
-        conda:
-            config["conda_envs"]["metalink-main"]
-        params:
-            min_read_percent_identity = config["Params_b_sample"]["09_gene_depth"]["min_read_percent_identity"],
-            min_read_aligned_length = config["Params_b_sample"]["09_gene_depth"]["min_read_aligned_length"],
-        threads: config["Params_pmr_vm_sample"]["03_coverm_contigs"]["threads"]
-        log:
-            path + 'logs/pmr_vm-sample/03_orf_depth/{project}/{sample}.log'
-        benchmark:
-            path + 'benchmarks/pmr_vm-sample/03_orf_depth/{project}/{sample}.benchmark'
-        shell:
+                -o {output.out_coverm} {params.extra_args} >> {log} 2>&1
             """
-            host_tmp={output.orf_depth}.host_loci.tmp
-            virus_tmp={output.orf_depth}.virus_loci.tmp
-            host_depth={output.mMAG_orf_depth}
-            virus_depth={output.vMAG_orf_depth}
-            rm -f "$host_tmp" "$virus_tmp"
-            if [ -s {input.host_ORF_loci} ]; then zcat {input.host_ORF_loci} > "$host_tmp" 2>> {log}; fi
-            if [ -s {input.virus_annotation} ]; then cp {input.virus_annotation} "$virus_tmp" 2>> {log}; fi
-            if [ -s {input.bam} ] && [ -s "$host_tmp" ]; then
-                python {Dir_script_metalink}/compute_orf_depth.py \
-                    --bam {input.bam} \
-                    --orf-loci "$host_tmp" \
-                    --input-format orf_loci \
-                    --min-read-percent-identity {params.min_read_percent_identity} \
-                    --min-read-aligned-length {params.min_read_aligned_length} \
-                    --threads {threads} \
-                    --skip-missing-contigs \
-                    --out "$host_depth" >> {log} 2>&1
-            else
-                printf 'qaccver\tORFLen\tAvg_fold\n' > "$host_depth"
-            fi
-            if [ -s {input.bam} ] && [ -s "$virus_tmp" ]; then
-                python {Dir_script_metalink}/compute_orf_depth.py \
-                    --bam {input.bam} \
-                    --orf-loci "$virus_tmp" \
-                    --input-format virus_annotation \
-                    --viral-contig-from-genome \
-                    --min-read-percent-identity {params.min_read_percent_identity} \
-                    --min-read-aligned-length {params.min_read_aligned_length} \
-                    --threads {threads} \
-                    --skip-missing-contigs \
-                    --out "$virus_depth" >> {log} 2>&1
-            else
-                printf 'qaccver\tORFLen\tAvg_fold\n' > "$virus_depth"
-            fi
-            cat "$host_depth" > {output.orf_depth}
-            tail -n +2 "$virus_depth" >> {output.orf_depth}
-            rm -f "$host_tmp" "$virus_tmp"
-            """
+
+    if gene_depth_source == "orf":
+        rule pmr_vm_sample_03_orf_depth:
+            """Compute per-ORF mean depth from the combined mMAG+vMAG BAM and ORF coordinates."""
+            input:
+                bam = path + 'results/pmr_vm-sample/03_mapping/' + pmr_vm_sample_mapping_method + '/{project}/{sample}.bam',
+                host_ORF_loci = path + 'results/m-project/04_summary/{project}/bin_orf_loci.gz',
+                virus_annotation = path + 'results/v-project/10_summary/' + pmr_vm_iphop_suffix + '/{project}/Virus_annotation_results.tsv',
+            output:
+                orf_depth = path + 'results/pmr_vm-sample/03_orf_depth/{project}/{sample}.tsv',
+                mMAG_orf_depth = path + 'results/pmr_vm-sample/03_orf_depth/{project}/{sample}.mMAG.tsv',
+                vMAG_orf_depth = path + 'results/pmr_vm-sample/03_orf_depth/{project}/{sample}.vMAG.tsv',
+            conda:
+                config["conda_envs"]["metalink-main"]
+            params:
+                min_read_percent_identity = config["Params_b_sample"]["09_gene_depth"]["min_read_percent_identity"],
+                min_read_aligned_length = config["Params_b_sample"]["09_gene_depth"]["min_read_aligned_length"],
+            threads: config["Params_pmr_vm_sample"]["03_coverm_contigs"]["threads"]
+            log:
+                path + 'logs/pmr_vm-sample/03_orf_depth/{project}/{sample}.log'
+            benchmark:
+                path + 'benchmarks/pmr_vm-sample/03_orf_depth/{project}/{sample}.benchmark'
+            shell:
+                """
+                host_tmp={output.orf_depth}.host_loci.tmp
+                virus_tmp={output.orf_depth}.virus_loci.tmp
+                host_depth={output.mMAG_orf_depth}
+                virus_depth={output.vMAG_orf_depth}
+                rm -f "$host_tmp" "$virus_tmp"
+                if [ -s {input.host_ORF_loci} ]; then zcat {input.host_ORF_loci} > "$host_tmp" 2>> {log}; fi
+                if [ -s {input.virus_annotation} ]; then cp {input.virus_annotation} "$virus_tmp" 2>> {log}; fi
+                if [ -s {input.bam} ] && [ -s "$host_tmp" ]; then
+                    python {Dir_script_metalink}/compute_orf_depth.py \
+                        --bam {input.bam} \
+                        --orf-loci "$host_tmp" \
+                        --input-format orf_loci \
+                        --min-read-percent-identity {params.min_read_percent_identity} \
+                        --min-read-aligned-length {params.min_read_aligned_length} \
+                        --threads {threads} \
+                        --skip-missing-contigs \
+                        --out "$host_depth" >> {log} 2>&1
+                else
+                    printf 'qaccver\tORFLen\tAvg_fold\n' > "$host_depth"
+                fi
+                if [ -s {input.bam} ] && [ -s "$virus_tmp" ]; then
+                    python {Dir_script_metalink}/compute_orf_depth.py \
+                        --bam {input.bam} \
+                        --orf-loci "$virus_tmp" \
+                        --input-format virus_annotation \
+                        --viral-contig-from-genome \
+                        --min-read-percent-identity {params.min_read_percent_identity} \
+                        --min-read-aligned-length {params.min_read_aligned_length} \
+                        --threads {threads} \
+                        --skip-missing-contigs \
+                        --out "$virus_depth" >> {log} 2>&1
+                else
+                    printf 'qaccver\tORFLen\tAvg_fold\n' > "$virus_depth"
+                fi
+                cat "$host_depth" > {output.orf_depth}
+                tail -n +2 "$virus_depth" >> {output.orf_depth}
+                rm -f "$host_tmp" "$virus_tmp"
+                """
 
 rule pmr_vm_project_04_merge:
     input:
-        coverm = expand(path + 'results/pmr_vm-sample/03_coverm_MAGs/{project}/{sample}.tsv', project=PROJECT_INDEX, sample=SAMPLE_INDEX),
+        coverm = expand(pmr_vm_mags_depth_path, project=PROJECT_INDEX, sample=SAMPLE_INDEX),
         m_tax = path + 'results/pmr_vm-project/02_quality_gate/{project}.mMAG_summary_info.filter.tsv',
         v_tax = path + 'results/pmr_vm-project/02_quality_gate/{project}.vMAG_summary_info.filter.tsv',
     output:
@@ -767,10 +770,10 @@ rule pmr_vm_sample_05_merge_tax_fun_depth:
     priority: 30
     input:
         merge_file = path + 'results/pmr_vm-project/04_summary/{project}/mMAG_vMAG_species_abundance_matrix.tsv',
-        MAGs_depth = path + 'results/pmr_vm-sample/03_coverm_MAGs/{project}/{sample}.tsv',
-        contigs_depth = path + 'results/pmr_vm-sample/03_coverm_contigs/{project}/{sample}.tsv',
-        mMAG_orf_depth = path + 'results/pmr_vm-sample/03_orf_depth/{project}/{sample}.mMAG.tsv' if gene_depth_source == "orf" else [],
-        vMAG_orf_depth = path + 'results/pmr_vm-sample/03_orf_depth/{project}/{sample}.vMAG.tsv' if gene_depth_source == "orf" else [],
+        MAGs_depth = pmr_vm_mags_depth_path,
+        contigs_depth = pmr_vm_contigs_depth_path,
+        mMAG_orf_depth = pmr_vm_orf_depth_path + '.mMAG.tsv' if gene_depth_source == "orf" else [],
+        vMAG_orf_depth = pmr_vm_orf_depth_path + '.vMAG.tsv' if gene_depth_source == "orf" else [],
         mk_gate = path + 'markers/pmr_vm-project/02_quality_gate/{project}.mk',
         vMAGs_summary_mk = path + 'markers/v-project/10_summary/done/{project}.mk',
     output:
@@ -803,8 +806,8 @@ rule pmr_vm_sample_05_merge_tax_fun_depth:
         out_CAMI_format = path + 'results/pmr_vm-sample/05_merge_tax_fun_depth/{project}/Taxa_abundance/{sample}.Taxa_abundance.CAMI_format.tsv',
         CAMI_format_output = config["Params_pmr_vm_sample"]["05_merge_tax_fun_depth"]["CAMI_format_output"],
         output_detail = config["Params_pmr_vm_sample"]["05_merge_tax_fun_depth"]["output_detail"],
-        mMAG_orf_depth_arg = lambda wc: f"--in_mMAG_orf_depth {path}results/pmr_vm-sample/03_orf_depth/{wc.project}/{wc.sample}.mMAG.tsv" if gene_depth_source == "orf" else "",
-        viral_orf_depth_arg = lambda wc: f"--in_viral_orf_depth {path}results/pmr_vm-sample/03_orf_depth/{wc.project}/{wc.sample}.vMAG.tsv" if gene_depth_source == "orf" else "",
+        mMAG_orf_depth_arg = lambda wc: "--in_mMAG_orf_depth " + pmr_vm_orf_depth_path.format(project=wc.project, sample=wc.sample) + ".mMAG.tsv" if gene_depth_source == "orf" else "",
+        viral_orf_depth_arg = lambda wc: "--in_viral_orf_depth " + pmr_vm_orf_depth_path.format(project=wc.project, sample=wc.sample) + ".vMAG.tsv" if gene_depth_source == "orf" else "",
     threads: config["Params_pmr_vm_sample"]["05_merge_tax_fun_depth"]["threads"]
     conda:
         config["conda_envs"]["metalink-main"]
@@ -1462,68 +1465,69 @@ rule pmr_vm_project_06_module_completeness:
         touch {output.mk}
         """
 
-rule pmr_vm_sample_12_delete_bam:
-    input:
-        out_coverm = path + 'results/pmr_vm-sample/03_coverm_MAGs/{project}/{sample}.tsv',
-        out_coverm_contigs = path + 'results/pmr_vm-sample/03_coverm_contigs/{project}/{sample}.tsv',
-        bam_stats = path + 'results/pmr_vm-sample/04_bam_summary/{project}/{sample}.bam_stats.tsv',
-        mMAG_orf_depth = path + 'results/pmr_vm-sample/03_orf_depth/{project}/{sample}.mMAG.tsv' if gene_depth_source == "orf" else [],
-        vMAG_orf_depth = path + 'results/pmr_vm-sample/03_orf_depth/{project}/{sample}.vMAG.tsv' if gene_depth_source == "orf" else [],
-    output:
-        mk = path + 'markers/pmr_vm-sample/12_delete_bam/{project}/{sample}.mk'
-    threads: 1
-    priority: 100
-    params:
-        bam = path + 'results/pmr_vm-sample/03_mapping/' + pmr_vm_sample_mapping_method + '/{project}/{sample}.bam',
-    log:
-        path + 'logs/pmr_vm-sample/12_delete_bam/{project}/{sample}.12_delete_bam.log'
-    benchmark:
-        path + 'benchmarks/pmr_vm-sample/12_delete_bam/{project}/{sample}.12_delete_bam.benchmark'
-    shell:
-        """
-        if [ -e "{params.bam}" ];then rm -r {params.bam}*;else echo Folder merged.bam not exist.;fi > {log} 2>&1
-        touch {output.mk}
-        """
+if pmr_depth_source == 'bam':
+    rule pmr_vm_sample_12_delete_bam:
+        input:
+            out_coverm = path + 'results/pmr_vm-sample/03_coverm_MAGs/{project}/{sample}.tsv',
+            out_coverm_contigs = path + 'results/pmr_vm-sample/03_coverm_contigs/{project}/{sample}.tsv',
+            bam_stats = path + 'results/pmr_vm-sample/04_bam_summary/{project}/{sample}.bam_stats.tsv',
+            mMAG_orf_depth = pmr_vm_orf_depth_path + '.mMAG.tsv' if gene_depth_source == "orf" else [],
+            vMAG_orf_depth = pmr_vm_orf_depth_path + '.vMAG.tsv' if gene_depth_source == "orf" else [],
+        output:
+            mk = path + 'markers/pmr_vm-sample/12_delete_bam/{project}/{sample}.mk'
+        threads: 1
+        priority: 100
+        params:
+            bam = path + 'results/pmr_vm-sample/03_mapping/' + pmr_vm_sample_mapping_method + '/{project}/{sample}.bam',
+        log:
+            path + 'logs/pmr_vm-sample/12_delete_bam/{project}/{sample}.12_delete_bam.log'
+        benchmark:
+            path + 'benchmarks/pmr_vm-sample/12_delete_bam/{project}/{sample}.12_delete_bam.benchmark'
+        shell:
+            """
+            if [ -e "{params.bam}" ];then rm -r {params.bam}*;else echo Folder merged.bam not exist.;fi > {log} 2>&1
+            touch {output.mk}
+            """
 
 
-rule pmr_vm_sample_04_bam_summary:
-    """Per-sample flagstat of the project-reference mapping BAM."""
-    input:
-        mk = pmr_vm_get_03_mapping_rule_mk,
-        bam = path + 'results/pmr_vm-sample/03_mapping/' + pmr_vm_sample_mapping_method + '/{project}/{sample}.bam',
-    output:
-        path + 'results/pmr_vm-sample/04_bam_summary/{project}/{sample}.bam_stats.tsv',
-    threads: 1
-    conda: config["conda_envs"]["metalink-main"]
-    log:
-        path + 'logs/pmr_vm-sample/04_bam_summary/{project}/{sample}.bam_summary.log'
-    benchmark:
-        path + 'benchmarks/pmr_vm-sample/04_bam_summary/{project}/{sample}.bam_summary.benchmark'
-    shell:
-        """
-        samtools flagstat {input.bam} > {output} 2> {log}
-        """
+    rule pmr_vm_sample_04_bam_summary:
+        """Per-sample flagstat of the project-reference mapping BAM."""
+        input:
+            mk = pmr_vm_get_03_mapping_rule_mk,
+            bam = path + 'results/pmr_vm-sample/03_mapping/' + pmr_vm_sample_mapping_method + '/{project}/{sample}.bam',
+        output:
+            path + 'results/pmr_vm-sample/04_bam_summary/{project}/{sample}.bam_stats.tsv',
+        threads: 1
+        conda: config["conda_envs"]["metalink-main"]
+        log:
+            path + 'logs/pmr_vm-sample/04_bam_summary/{project}/{sample}.bam_summary.log'
+        benchmark:
+            path + 'benchmarks/pmr_vm-sample/04_bam_summary/{project}/{sample}.bam_summary.benchmark'
+        shell:
+            """
+            samtools flagstat {input.bam} > {output} 2> {log}
+            """
 
-rule pmr_vm_project_04_bam_summary:
-    """Aggregate per-sample flagstat files into a project-level mapping
-    summary table and figure."""
-    input:
-        expand(path + 'results/pmr_vm-sample/04_bam_summary/{project}/{sample}.bam_stats.tsv', project=PROJECT_INDEX, sample=SAMPLE_INDEX),
-    output:
-        tsv = path + 'results/pmr_vm-project/04_bam_summary/{project}.bam_mapping_summary.tsv',
-        pdf = path + 'results/pmr_vm-project/04_bam_summary/{project}.bam_mapping_summary.pdf',
-    params:
-        in_dir = path + 'results/pmr_vm-sample/04_bam_summary/{project}/',
-    threads: 1
-    conda: config["conda_envs"]["metalink-main"]
-    log:
-        path + 'logs/pmr_vm-project/04_bam_summary/{project}.bam_summary.log'
-    benchmark:
-        path + 'benchmarks/pmr_vm-project/04_bam_summary/{project}.bam_summary.benchmark'
-    shell:
-        """
-        Rscript {Dir_script_metalink}/summarize_bam_flagstat.cmd.R \
-            --input_dir {params.in_dir} \
-            --out_tsv {output.tsv} \
-            --out_pdf {output.pdf} > {log} 2>&1
-        """
+    rule pmr_vm_project_04_bam_summary:
+        """Aggregate per-sample flagstat files into a project-level mapping
+        summary table and figure."""
+        input:
+            expand(path + 'results/pmr_vm-sample/04_bam_summary/{project}/{sample}.bam_stats.tsv', project=PROJECT_INDEX, sample=SAMPLE_INDEX),
+        output:
+            tsv = path + 'results/pmr_vm-project/04_bam_summary/{project}.bam_mapping_summary.tsv',
+            pdf = path + 'results/pmr_vm-project/04_bam_summary/{project}.bam_mapping_summary.pdf',
+        params:
+            in_dir = path + 'results/pmr_vm-sample/04_bam_summary/{project}/',
+        threads: 1
+        conda: config["conda_envs"]["metalink-main"]
+        log:
+            path + 'logs/pmr_vm-project/04_bam_summary/{project}.bam_summary.log'
+        benchmark:
+            path + 'benchmarks/pmr_vm-project/04_bam_summary/{project}.bam_summary.benchmark'
+        shell:
+            """
+            Rscript {Dir_script_metalink}/summarize_bam_flagstat.cmd.R \
+                --input_dir {params.in_dir} \
+                --out_tsv {output.tsv} \
+                --out_pdf {output.pdf} > {log} 2>&1
+            """

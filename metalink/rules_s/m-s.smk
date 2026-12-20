@@ -58,95 +58,97 @@ def get_m_sample_08_function_classify_rule_mk(wildcards):
         raise ValueError(f"Unknown MAGs_function_classify_method for m: {MAGs_function_classify_method}")
 
 
-rule m_sample_02_taxonomy_gtdbtk:
-    priority: 10
-    input:
-        mk = path + 'markers/b-sample/08_bin_prodigal/{sample}.mk',
-    output:
-        mk = path + 'markers/m-sample/02_taxonomy/gtdbtk/{sample}.mk'
-    params:
-        in_path = path + 'results/b-sample/08_gather_bin_high_quality/bin_genome_fna_renamed/{sample}/',
-        out_path = path + 'results/m-sample/02_taxonomy/gtdbtk/{sample}/',
-        mash_db = temp(path + 'results/m-sample/tmp/{sample}/'),
-        genometype = "fna",
-        gtdbtk_db = gtdbtk_db,
-        extra_args = config["Params_m_sample"]["02_taxonomy_gtdbtk"]["extra_args"],
-    threads: config["Params_m_sample"]["02_taxonomy"]["threads"]
-    conda:
-        config["conda_envs"]["metalink-gtdbtk"]
-    log:
-        path + 'logs/m-sample/02_taxonomy/gtdbtk/{sample}.log'
-    benchmark:
-        path + 'benchmarks/m-sample/02_taxonomy/gtdbtk/{sample}.benchmark'
-    shell:
-        """
-        if [ -d "{params.in_path}" ] && [ -n "$(ls -A {params.in_path})" ]; then
-            echo "Found bins in {params.in_path}, running gtdbtk..." >> {log}
-            mkdir -p {params.mash_db} 2> {log}
-            mkdir -p {params.out_path} 2>> {log}
-            echo "[GTDBTK CMD] gtdbtk classify_wf --mash_db {params.mash_db} --genome_dir {params.in_path} --out_dir {params.out_path} -x {params.genometype} --cpus {threads} --pplacer_cpus {threads} {params.extra_args}" >> {log}
-            export GTDBTK_DATA_PATH={params.gtdbtk_db}
-            gtdbtk classify_wf \
-                --mash_db {params.mash_db} \
-                --genome_dir {params.in_path} \
-                --out_dir {params.out_path} \
-                -x {params.genometype} \
-                --cpus {threads} \
-                --pplacer_cpus {threads} {params.extra_args} >> {log} 2>&1
-        else
-            echo "No bins found in {params.in_path}, skipping gtdbtk." >> {log}
-        fi
-        touch {output.mk}
-        """
+if MAGs_taxonomy_classify_method == "gtdbtk":
+    rule m_sample_02_taxonomy_gtdbtk:
+        priority: 10
+        input:
+            mk = path + 'markers/b-sample/08_bin_prodigal/{sample}.mk',
+        output:
+            mk = path + 'markers/m-sample/02_taxonomy/gtdbtk/{sample}.mk'
+        params:
+            in_path = path + 'results/b-sample/08_gather_bin_high_quality/bin_genome_fna_renamed/{sample}/',
+            out_path = path + 'results/m-sample/02_taxonomy/gtdbtk/{sample}/',
+            mash_db = temp(path + 'results/m-sample/tmp/{sample}/'),
+            genometype = "fna",
+            gtdbtk_db = gtdbtk_db,
+            extra_args = config["Params_m_sample"]["02_taxonomy_gtdbtk"]["extra_args"],
+        threads: config["Params_m_sample"]["02_taxonomy"]["threads"]
+        conda:
+            config["conda_envs"]["metalink-gtdbtk"]
+        log:
+            path + 'logs/m-sample/02_taxonomy/gtdbtk/{sample}.log'
+        benchmark:
+            path + 'benchmarks/m-sample/02_taxonomy/gtdbtk/{sample}.benchmark'
+        shell:
+            """
+            if [ -d "{params.in_path}" ] && [ -n "$(ls -A {params.in_path})" ]; then
+                echo "Found bins in {params.in_path}, running gtdbtk..." >> {log}
+                mkdir -p {params.mash_db} 2> {log}
+                mkdir -p {params.out_path} 2>> {log}
+                echo "[GTDBTK CMD] gtdbtk classify_wf --mash_db {params.mash_db} --genome_dir {params.in_path} --out_dir {params.out_path} -x {params.genometype} --cpus {threads} --pplacer_cpus {threads} {params.extra_args}" >> {log}
+                export GTDBTK_DATA_PATH={params.gtdbtk_db}
+                gtdbtk classify_wf \
+                    --mash_db {params.mash_db} \
+                    --genome_dir {params.in_path} \
+                    --out_dir {params.out_path} \
+                    -x {params.genometype} \
+                    --cpus {threads} \
+                    --pplacer_cpus {threads} {params.extra_args} >> {log} 2>&1
+            else
+                echo "No bins found in {params.in_path}, skipping gtdbtk." >> {log}
+            fi
+            touch {output.mk}
+            """
 
-rule m_sample_02_taxonomy_BAT:
-    input:
-        mk1 = path + 'markers/b-sample/08_bin_prodigal/{sample}.mk',
-    output:
-        mk = path + 'markers/m-sample/02_taxonomy/BAT/{sample}.mk',
-    params:
-        out_dir= path + 'results/m-sample/02_taxonomy/BAT/{sample}/',
-        bin_folder = path + 'results/b-sample/08_gather_bin_high_quality/bin_genome_fna_renamed/{sample}/',
-        protein_faa = path + 'results/b-sample/08_gather_bin_high_quality/bin_protein_faa_renamed/{sample}/',
-        bin_faa = temp(path + 'results/m-sample/tmp/{sample}/MAGs_protein_for_BAT.faa'),
-        genometype = "fna",
-        BAT_range = config["Params_m_sample"]["02_taxonomy_BAT"]["range"],
-        BAT_fraction = config["Params_m_sample"]["02_taxonomy_BAT"]["fraction"],
-        db = CAT_taxonomy_db,
-        tax = CAT_taxonomy_tax,
-        extra_args = config["Params_m_sample"]["02_taxonomy_BAT"]["extra_args"],
-    conda:
-        config["conda_envs"]["metalink-annotation"]
-    priority: 10
-    threads: config["Params_m_sample"]["02_taxonomy"]["threads"]
-    log:
-        path + 'logs/m-sample/02_taxonomy/{sample}.log'
-    benchmark:
-        path + 'benchmarks/m-sample/02_taxonomy/{sample}.benchmark'
-    shell:
-        """
-        mkdir -p {params.out_dir} 2>{log}
-        if [ -d "{params.bin_folder}" ] && [ -n "$(ls -A {params.bin_folder})" ] && [ -d "{params.protein_faa}" ] && [ -n "$(ls -A {params.protein_faa})" ]; then
-            echo "Found bins in {params.bin_folder} and {params.protein_faa}, running BAT..." >> {log}
-            mkdir -p $(dirname {params.bin_faa}) 2>> {log}
-            cat {params.protein_faa}/*.faa > {params.bin_faa} 2>> {log}
-            echo "Running BAT pipeline." >> {log} 2>&1
-            CAT_pack bins -n {threads} -r {params.BAT_range} -f {params.BAT_fraction} -b {params.bin_folder} --bin_suffix {params.genometype} -p {params.bin_faa} -d {params.db} -t {params.tax} -o {params.out_dir}/BAT --no_stars --force {params.extra_args} >> {log} 2>&1
-            CAT_pack add_names -i {params.out_dir}/BAT.ORF2LCA.txt -o {params.out_dir}/BAT.ORF2LCA.name.txt -t {params.tax} --only_official --force >> {log} 2>&1
-            CAT_pack add_names -i {params.out_dir}/BAT.bin2classification.txt -o {params.out_dir}/BAT.bin2classification.name.txt -t {params.tax} --only_official --force >> {log} 2>&1
-            CAT_pack summarise -i {params.out_dir}/BAT.bin2classification.name.txt -o {params.out_dir}/BAT.summary.txt --force >> {log} 2>&1
-            mv {params.out_dir}/BAT.ORF2LCA.name.txt {params.out_dir}/BAT.ORF2LCA.tsv >> {log} 2>&1
-            mv {params.out_dir}/BAT.bin2classification.name.txt {params.out_dir}/BAT.bin2classification.tsv >> {log} 2>&1
-            rm -f {params.out_dir}/BAT.ORF2LCA.txt >> {log} 2>&1
-            rm -f {params.out_dir}/BAT.bin2classification.txt >> {log} 2>&1
-        else
-            echo "contigs_fna empty/missing for {wildcards.sample}; skip m_sample_02_taxonomy_BAT." >>{log}
-            touch {params.out_dir}/BAT.ORF2LCA.tsv \
-                {params.out_dir}/BAT.bin2classification.tsv \
-                {params.out_dir}/BAT.summary.tsv >> {log} 2>&1
-        fi
-        touch {output.mk}
-        """
+if MAGs_taxonomy_classify_method == "BAT":
+    rule m_sample_02_taxonomy_BAT:
+        input:
+            mk1 = path + 'markers/b-sample/08_bin_prodigal/{sample}.mk',
+        output:
+            mk = path + 'markers/m-sample/02_taxonomy/BAT/{sample}.mk',
+        params:
+            out_dir= path + 'results/m-sample/02_taxonomy/BAT/{sample}/',
+            bin_folder = path + 'results/b-sample/08_gather_bin_high_quality/bin_genome_fna_renamed/{sample}/',
+            protein_faa = path + 'results/b-sample/08_gather_bin_high_quality/bin_protein_faa_renamed/{sample}/',
+            bin_faa = temp(path + 'results/m-sample/tmp/{sample}/MAGs_protein_for_BAT.faa'),
+            genometype = "fna",
+            BAT_range = config["Params_m_sample"]["02_taxonomy_BAT"]["range"],
+            BAT_fraction = config["Params_m_sample"]["02_taxonomy_BAT"]["fraction"],
+            db = CAT_taxonomy_db,
+            tax = CAT_taxonomy_tax,
+            extra_args = config["Params_m_sample"]["02_taxonomy_BAT"]["extra_args"],
+        conda:
+            config["conda_envs"]["metalink-annotation"]
+        priority: 10
+        threads: config["Params_m_sample"]["02_taxonomy"]["threads"]
+        log:
+            path + 'logs/m-sample/02_taxonomy/{sample}.log'
+        benchmark:
+            path + 'benchmarks/m-sample/02_taxonomy/{sample}.benchmark'
+        shell:
+            """
+            mkdir -p {params.out_dir} 2>{log}
+            if [ -d "{params.bin_folder}" ] && [ -n "$(ls -A {params.bin_folder})" ] && [ -d "{params.protein_faa}" ] && [ -n "$(ls -A {params.protein_faa})" ]; then
+                echo "Found bins in {params.bin_folder} and {params.protein_faa}, running BAT..." >> {log}
+                mkdir -p $(dirname {params.bin_faa}) 2>> {log}
+                cat {params.protein_faa}/*.faa > {params.bin_faa} 2>> {log}
+                echo "Running BAT pipeline." >> {log} 2>&1
+                CAT_pack bins -n {threads} -r {params.BAT_range} -f {params.BAT_fraction} -b {params.bin_folder} --bin_suffix {params.genometype} -p {params.bin_faa} -d {params.db} -t {params.tax} -o {params.out_dir}/BAT --no_stars --force {params.extra_args} >> {log} 2>&1
+                CAT_pack add_names -i {params.out_dir}/BAT.ORF2LCA.txt -o {params.out_dir}/BAT.ORF2LCA.name.txt -t {params.tax} --only_official --force >> {log} 2>&1
+                CAT_pack add_names -i {params.out_dir}/BAT.bin2classification.txt -o {params.out_dir}/BAT.bin2classification.name.txt -t {params.tax} --only_official --force >> {log} 2>&1
+                CAT_pack summarise -i {params.out_dir}/BAT.bin2classification.name.txt -o {params.out_dir}/BAT.summary.txt --force >> {log} 2>&1
+                mv {params.out_dir}/BAT.ORF2LCA.name.txt {params.out_dir}/BAT.ORF2LCA.tsv >> {log} 2>&1
+                mv {params.out_dir}/BAT.bin2classification.name.txt {params.out_dir}/BAT.bin2classification.tsv >> {log} 2>&1
+                rm -f {params.out_dir}/BAT.ORF2LCA.txt >> {log} 2>&1
+                rm -f {params.out_dir}/BAT.bin2classification.txt >> {log} 2>&1
+            else
+                echo "contigs_fna empty/missing for {wildcards.sample}; skip m_sample_02_taxonomy_BAT." >>{log}
+                touch {params.out_dir}/BAT.ORF2LCA.tsv \
+                    {params.out_dir}/BAT.bin2classification.tsv \
+                    {params.out_dir}/BAT.summary.tsv >> {log} 2>&1
+            fi
+            touch {output.mk}
+            """
 
 rule m_sample_02_taxonomy_done:
     priority: 10
@@ -345,7 +347,7 @@ rule m_sample_06_drep_eachsample_95:
 rule m_sample_07_coverm_eachsample:
     input:
         mk = path + 'markers/b-sample/08_bin_prodigal/{sample}.mk',
-        bam = path + 'results/b-sample/03_mapping/' + base_sample_mapping_method + '/{sample}.bam',
+        bam = path + 'results/b-sample/03_mapping/s/' + base_sample_mapping_method + '/{sample}.bam',
     output:
         out_coverm = path + 'results/m-sample/07_coverm_eachsample/{sample}.tsv',
     threads: config["Params_m_sample"]["07_coverm_eachsample"]["threads"]
@@ -404,95 +406,97 @@ rule m_sample_07_coverm_eachsample:
         fi >> {log} 2>&1
         """
 
-rule m_sample_08_function_emapper:
-    priority: 20
-    input:
-        mk = path + 'markers/b-sample/08_bin_prodigal/{sample}.mk',
-    output:
-        mk = path + 'markers/m-sample/08_function/emapper/{sample}.mk',
-    threads: config["Params_m_sample"]["08_function"]["threads"]
-    conda:
-        config["conda_envs"]["metalink-annotation"]
-    params:
-        protein_faa = path + 'results/b-sample/08_gather_bin_high_quality/bin_protein_faa_renamed/{sample}/',
-        all_faa = temp(path + 'results/m-sample/tmp/{sample}/MAGs_protein.faa'),
-        seed_ortholog_evalue = config["Params_m_sample"]["08_function_emapper"]["seed_ortholog_evalue"],
-        method = config["Params_m_sample"]["08_function_emapper"]["method"],
-        query_cover = config["Params_m_sample"]["08_function_emapper"]["query_cover"],
-        data_dir = config["Directory"]["database"]["eggnog_db"],
-        out = path + 'results/m-sample/08_function/emapper/annotations/{sample}',
-        extra_args = config["Params_m_sample"]["08_function_emapper"]["extra_args"],
-    log:
-        path + 'logs/m-sample/08_function/emapper/{sample}.log'
-    benchmark:
-        path + 'benchmarks/m-sample/08_function/emapper/{sample}.benchmark'
-    shell:
-        """
-        if [ -d "{params.protein_faa}" ] && [ -n "$(ls -A {params.protein_faa})" ]; then
-            echo "Found bins in {params.protein_faa}, running m_sample_08_function_emapper..." >> {log}
-            mkdir -p $(dirname {params.all_faa}) 2> {log}
-            cat {params.protein_faa}/*.faa > {params.all_faa} 2>> {log}
-            mkdir -p $(dirname {params.out}) 2>> {log}
-            emapper.py \
-                -i {params.all_faa} \
-                --cpu {threads} \
-                --seed_ortholog_evalue {params.seed_ortholog_evalue} \
-                -m {params.method} \
-                --query_cover {params.query_cover} \
-                --data_dir {params.data_dir} \
-                -o {params.out} --override {params.extra_args} >> {log} 2>&1
-            pigz -p {threads} -r -f {params.out}.emapper.annotations {params.out}.emapper.hits {params.out}.emapper.seed_orthologs 2>> {log}
-        else
-            echo "No bins found in {params.protein_faa}, skipping m_sample_08_function_emapper." >> {log}
-        fi
-        touch {output.mk}
-        """
+if MAGs_function_classify_method == "emapper":
+    rule m_sample_08_function_emapper:
+        priority: 20
+        input:
+            mk = path + 'markers/b-sample/08_bin_prodigal/{sample}.mk',
+        output:
+            mk = path + 'markers/m-sample/08_function/emapper/{sample}.mk',
+        threads: config["Params_m_sample"]["08_function"]["threads"]
+        conda:
+            config["conda_envs"]["metalink-annotation"]
+        params:
+            protein_faa = path + 'results/b-sample/08_gather_bin_high_quality/bin_protein_faa_renamed/{sample}/',
+            all_faa = temp(path + 'results/m-sample/tmp/{sample}/MAGs_protein.faa'),
+            seed_ortholog_evalue = config["Params_m_sample"]["08_function_emapper"]["seed_ortholog_evalue"],
+            method = config["Params_m_sample"]["08_function_emapper"]["method"],
+            query_cover = config["Params_m_sample"]["08_function_emapper"]["query_cover"],
+            data_dir = config["Directory"]["database"]["eggnog_db"],
+            out = path + 'results/m-sample/08_function/emapper/annotations/{sample}',
+            extra_args = config["Params_m_sample"]["08_function_emapper"]["extra_args"],
+        log:
+            path + 'logs/m-sample/08_function/emapper/{sample}.log'
+        benchmark:
+            path + 'benchmarks/m-sample/08_function/emapper/{sample}.benchmark'
+        shell:
+            """
+            if [ -d "{params.protein_faa}" ] && [ -n "$(ls -A {params.protein_faa})" ]; then
+                echo "Found bins in {params.protein_faa}, running m_sample_08_function_emapper..." >> {log}
+                mkdir -p $(dirname {params.all_faa}) 2> {log}
+                cat {params.protein_faa}/*.faa > {params.all_faa} 2>> {log}
+                mkdir -p $(dirname {params.out}) 2>> {log}
+                emapper.py \
+                    -i {params.all_faa} \
+                    --cpu {threads} \
+                    --seed_ortholog_evalue {params.seed_ortholog_evalue} \
+                    -m {params.method} \
+                    --query_cover {params.query_cover} \
+                    --data_dir {params.data_dir} \
+                    -o {params.out} --override {params.extra_args} >> {log} 2>&1
+                pigz -p {threads} -r -f {params.out}.emapper.annotations {params.out}.emapper.hits {params.out}.emapper.seed_orthologs 2>> {log}
+            else
+                echo "No bins found in {params.protein_faa}, skipping m_sample_08_function_emapper." >> {log}
+            fi
+            touch {output.mk}
+            """
 
-rule m_sample_08_function_kraken2:
-    priority: 20
-    input:
-        mk1 = path + 'markers/b-sample/08_bin_prodigal/{sample}.mk',
-    output:
-        kraken_report = path + 'results/m-sample/08_function/kraken2/annotations/{sample}.kraken2.report.tsv',
-        detail = path + 'results/m-sample/08_function/kraken2/annotations/{sample}.kraken2.annotations.gz',
-        mk = path + 'markers/m-sample/08_function/kraken2/annotations/{sample}.mk',
-    threads: config["Params_m_sample"]["08_function"]["threads"]
-    params:
-        protein_ffn = path + 'results/b-sample/08_gather_bin_high_quality/bin_protein_ffn_renamed/{sample}/',
-        all_ffn = temp(path + 'results/m-sample/tmp/{sample}/MAGs_protein.ffn'),
-        databases_path = config["Directory"]["database"]["kraken2_function_db"],
-        confidence = config["Params_m_sample"]["08_function_kraken2"]["confidence"],
-        detail = path + 'results/m-sample/08_function/kraken2/annotations/{sample}.kraken2.mag2classification.tsv',
-        tmp = path + 'results/m-sample/08_function/kraken2/annotations/{sample}.kraken2.mag2classification.tsv.gz',
-        extra_args = config["Params_m_sample"]["08_function_kraken2"]["extra_args"],
-    conda:
-        config["conda_envs"]["metalink-main"]
-    log:
-        path + 'logs/m-sample/08_function/kraken2/{sample}.log'
-    benchmark:
-        path + 'benchmarks/m-sample/08_function/kraken2/{sample}.benchmark'
-    shell:
-        """
-        if [ -d "{params.protein_ffn}" ] && [ -n "$(ls {params.protein_ffn}/*.ffn 2>/dev/null)" ]; then
-            echo "Found bins in {params.protein_ffn}, running m_sample_08_function_kraken2..." >> {log}
-            mkdir -p $(dirname {params.all_ffn}) 2> {log}
-            cat {params.protein_ffn}/*.ffn > {params.all_ffn} 2>> {log}
-            mkdir -p $(dirname {params.detail}) 2>> {log}
-            kraken2 {params.extra_args} --threads {threads} \
-                --db {params.databases_path} \
-                --use-names \
-                --confidence {params.confidence} \
-                --report {output.kraken_report} \
-                {params.all_ffn} 1> {params.detail} 2> {log}
-            pigz -f -p {threads} {params.detail} > {params.tmp} 2>> {log}
-            mv {params.tmp} {output.detail}
-        else
-            echo "No bins found in {params.protein_ffn}, skipping m_sample_08_function_kraken2." >> {log}
-            touch {output.kraken_report}
-            echo "" | pigz -c > {output.detail}
-        fi
-        touch {output.mk}
-        """
+if MAGs_function_classify_method == "kraken2":
+    rule m_sample_08_function_kraken2:
+        priority: 20
+        input:
+            mk1 = path + 'markers/b-sample/08_bin_prodigal/{sample}.mk',
+        output:
+            kraken_report = path + 'results/m-sample/08_function/kraken2/annotations/{sample}.kraken2.report.tsv',
+            detail = path + 'results/m-sample/08_function/kraken2/annotations/{sample}.kraken2.annotations.gz',
+            mk = path + 'markers/m-sample/08_function/kraken2/annotations/{sample}.mk',
+        threads: config["Params_m_sample"]["08_function"]["threads"]
+        params:
+            protein_ffn = path + 'results/b-sample/08_gather_bin_high_quality/bin_protein_ffn_renamed/{sample}/',
+            all_ffn = temp(path + 'results/m-sample/tmp/{sample}/MAGs_protein.ffn'),
+            databases_path = config["Directory"]["database"]["kraken2_function_db"],
+            confidence = config["Params_m_sample"]["08_function_kraken2"]["confidence"],
+            detail = path + 'results/m-sample/08_function/kraken2/annotations/{sample}.kraken2.mag2classification.tsv',
+            tmp = path + 'results/m-sample/08_function/kraken2/annotations/{sample}.kraken2.mag2classification.tsv.gz',
+            extra_args = config["Params_m_sample"]["08_function_kraken2"]["extra_args"],
+        conda:
+            config["conda_envs"]["metalink-main"]
+        log:
+            path + 'logs/m-sample/08_function/kraken2/{sample}.log'
+        benchmark:
+            path + 'benchmarks/m-sample/08_function/kraken2/{sample}.benchmark'
+        shell:
+            """
+            if [ -d "{params.protein_ffn}" ] && [ -n "$(ls {params.protein_ffn}/*.ffn 2>/dev/null)" ]; then
+                echo "Found bins in {params.protein_ffn}, running m_sample_08_function_kraken2..." >> {log}
+                mkdir -p $(dirname {params.all_ffn}) 2> {log}
+                cat {params.protein_ffn}/*.ffn > {params.all_ffn} 2>> {log}
+                mkdir -p $(dirname {params.detail}) 2>> {log}
+                kraken2 {params.extra_args} --threads {threads} \
+                    --db {params.databases_path} \
+                    --use-names \
+                    --confidence {params.confidence} \
+                    --report {output.kraken_report} \
+                    {params.all_ffn} 1> {params.detail} 2> {log}
+                pigz -f -p {threads} {params.detail} > {params.tmp} 2>> {log}
+                mv {params.tmp} {output.detail}
+            else
+                echo "No bins found in {params.protein_ffn}, skipping m_sample_08_function_kraken2." >> {log}
+                touch {output.kraken_report}
+                echo "" | pigz -c > {output.detail}
+            fi
+            touch {output.mk}
+            """
 
 
 rule m_sample_08_function_done:
@@ -581,6 +585,9 @@ rule m_sample_09_summary:
         [ "{params.quality_method}" = "checkm_checkm2" ] && [ ! -s {params.checkM} ]; then
             echo "One or more input files empty/missing for {wildcards.sample}, skipping summary." >>{log}
             touch {output.genome} {output.species}
+        elif ! awk 'NR > 1 && NF {{found = 1; exit}} END {{exit(found != 1)}}' {params.MAGs_tax_detail}; then
+            echo "[no_mags] {wildcards.sample}: no MAG records in {params.MAGs_tax_detail}; writing empty summary tables and skipping combine_metadata_MAGs." >>{log}
+            touch {output.genome} {output.species}
         else
             echo "All inputs non-empty, running combine_metadata_MAGs." >>{log}
             Rscript {Dir_script_metalink}/combine_metadata_MAGs.v6.cmd.R \
@@ -626,7 +633,7 @@ rule m_sample_12_delete_metawrap_bam:
     priority: 100
     params:
         sn = '{sample}',
-        bam = path + 'results/b-sample/03_mapping/' + base_sample_mapping_method + '/{sample}.bam',
+        bam = path + 'results/b-sample/03_mapping/s/' + base_sample_mapping_method + '/{sample}.bam',
     log:
         path + 'logs/b-sample/10_delete_metawrap_bam/{sample}.log'
     benchmark:

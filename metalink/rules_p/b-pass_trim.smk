@@ -105,7 +105,7 @@ rule b_project_01_cat_raw_stats:
             # Check if the output_r1 file exists and has a size greater than 0
             if [ -s {output.r1} ]; then
                 # Execute sed and awk commands to process the file1 content
-                echo "pass"
+                :
             else
                 # Create a header line in the output_r1 file
                 echo -e "ID\tformat_raw_r1\ttype_raw_r1\tnum_seqs_raw_r1\tsum_len_raw_r1\tmin_len_raw_r1\tavg_len_raw_r1\tmax_len_raw_r1" > {output.r1}
@@ -118,7 +118,7 @@ rule b_project_01_cat_raw_stats:
             # Check if the output_r2 file exists and has a size greater than 0
             if [ -s {output.r2} ]; then
                 # Execute sed and awk commands to process the file1 content
-                echo "pass"
+                :
             else
                 # Create a header line in the output_r2 file
                 echo -e "ID\tformat_raw_r2\ttype_raw_r2\tnum_seqs_raw_r2\tsum_len_raw_r2\tmin_len_raw_r2\tavg_len_raw_r2\tmax_len_raw_r2" > {output.r2}
@@ -150,7 +150,7 @@ rule b_project_02_cat_trimmed_stats:
             # Check if the output_r1 file exists and has a size greater than 0
             if [ -s {output.r1} ]; then
                 # Execute sed and awk commands to process the file1 content
-                echo "pass"
+                :
             else
                 # Create a header line in the output_r1 file
                 echo -e "ID\tformat_trimmed_r1\ttype_trimmed_r1\tnum_seqs_trimmed_r1\tsum_len_trimmed_r1\tmin_len_trimmed_r1\tavg_len_trimmed_r1\tmax_len_trimmed_r1" > {output.r1}
@@ -163,7 +163,7 @@ rule b_project_02_cat_trimmed_stats:
             # Check if the output_r2 file exists and has a size greater than 0
             if [ -s {output.r2} ]; then
                 # Execute sed and awk commands to process the file1 content
-                echo "pass"
+                :
             else
                 # Create a header line in the output_r2 file
                 echo -e "ID\tformat_trimmed_r2\ttype_trimmed_r2\tnum_seqs_trimmed_r2\tsum_len_trimmed_r2\tmin_len_trimmed_r2\tavg_len_trimmed_r2\tmax_len_trimmed_r2" > {output.r2}

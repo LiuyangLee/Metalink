@@ -1,7 +1,8 @@
-name: metalink-checkm2-1.1.0
+name: metalink-checkm2-1.1.0-r2
 channels:
   - conda-forge
   - bioconda
 dependencies:
   # MAG quality
   - checkm2 =1.1.0
+  - binette =1.4.1

@@ -57,7 +57,7 @@ rule vcr_sample_01_unmapped_reads_fastq_to_fasta:
     conda:
         config["conda_envs"]["metalink-main"]
     params:
-        bam = path + 'results/b-sample/03_mapping/' + base_sample_mapping_method + '/{sample}.bam',
+        bam = path + 'results/b-sample/03_mapping/s/' + base_sample_mapping_method + '/{sample}.bam',
     priority: 1
     log:
         path + 'logs/vcr-sample/01_unmapped_reads/{sample}.log'
@@ -320,7 +320,7 @@ rule vcr_sample_05_merge_tax_fun_depth:
         reads_ffn_length = path + 'results/vcr-sample/02_FragGeneScanRs/{sample}_unmapped_s.ffn_length.gz',
         reads_length = path + 'results/b-sample/01_trim_stats/{sample}_trimmed_s.fastq.stats',
         reads_fun_mk = path + 'markers/vcr-sample/04_function/classify_done/{sample}.mk',
-        contigs_ORF_loci = path + 'results/b-sample/07_contigs/contigs_ORF_loci/{sample}',
+        contigs_orf_loci = path + 'results/b-sample/07_contigs/contigs_orf_loci/{sample}',
         contigs_orf_depth = path + 'results/b-sample/07_contigs/contigs_orf_depth/{sample}' if gene_depth_source == "orf" else [],
         viral_orf_depth = path + 'results/v-sample/10_summary/{sample}/viral_orf_depth.tsv' if gene_depth_source == "orf" else [],
         vMAGs_summar_mk = path + 'markers/v-sample/10_summary/{sample}.mk',
@@ -388,7 +388,7 @@ rule vcr_sample_05_merge_tax_fun_depth:
         done
 
         vMAGs_miss=""
-        for f in {input.contigs_ORF_loci} \
+        for f in {input.contigs_orf_loci} \
                 {params.vMAGs_tax_detail} {params.vMAGs_ffn_length} {params.vMAGs_contig_length}; do
             [ -s "$f" ] || vMAGs_miss="$vMAGs_miss $f"
         done
@@ -545,7 +545,7 @@ rule vcr_sample_05_merge_tax_fun_depth:
                 --in_contig_depth {input.contigs_depth} \
                 {params.contig_orf_depth_arg} \
                 {params.viral_orf_depth_arg} \
-                --in_contigs_ORF_loci {input.contigs_ORF_loci} \
+                --in_contigs_orf_loci {input.contigs_orf_loci} \
                 --in_vMAGs_tax_detail {params.vMAGs_tax_detail_filter} \
                 --in_vMAGs_ffn_length {params.vMAGs_ffn_length} \
                 --in_vMAGs_contig_length {params.vMAGs_contig_length} \
@@ -594,7 +594,7 @@ rule vcr_sample_05_merge_tax_fun_depth:
                 --in_contig_depth {input.contigs_depth} \
                 {params.contig_orf_depth_arg} \
                 {params.viral_orf_depth_arg} \
-                --in_contigs_ORF_loci {input.contigs_ORF_loci} \
+                --in_contigs_orf_loci {input.contigs_orf_loci} \
                 --in_vMAGs_tax_detail {params.vMAGs_tax_detail_filter} \
                 --in_vMAGs_ffn_length {params.vMAGs_ffn_length} \
                 --in_vMAGs_contig_length {params.vMAGs_contig_length} \
@@ -759,7 +759,7 @@ rule vcr_project_00_FragGeneScanRs_stats:
         # Process faa.stats files
         for file1 in {input.faa}; do
             if [ -s {output.faa} ]; then
-                echo "pass"
+                :
             else
                 echo -e "ID\tformat_faa\ttype_faa\tnum_seqs_faa\tsum_len_faa\tmin_len_faa\tavg_len_faa\tmax_len_faa" > {output.faa}
             fi
@@ -769,7 +769,7 @@ rule vcr_project_00_FragGeneScanRs_stats:
         # Process fna.stats files
         for file1 in {input.fna}; do
             if [ -s {output.fna} ]; then
-                echo "pass"
+                :
             else
                 echo -e "ID\tformat_fna\ttype_fna\tnum_seqs_fna\tsum_len_fna\tmin_len_fna\tavg_len_fna\tmax_len_fna" > {output.fna}
             fi
@@ -779,7 +779,7 @@ rule vcr_project_00_FragGeneScanRs_stats:
         # Process ffn.stats files
         for file1 in {input.ffn}; do
             if [ -s {output.ffn} ]; then
-                echo "pass"
+                :
             else
                 echo -e "ID\tformat_ffn\ttype_ffn\tnum_seqs_ffn\tsum_len_ffn\tmin_len_ffn\tavg_len_ffn\tmax_len_ffn" > {output.ffn}
             fi
@@ -1195,7 +1195,7 @@ rule vcr_project_06_module_completeness:
         """
 
 # The b-sample BAM is consumed by b_sample_04_bam_summary (upstream of the
-# unmapped-read extraction), b_sample_07_contigs_prodigal (jgi depth) and the
+# unmapped-read extraction), b_sample_07_contigs_pyrodigal (jgi depth) and the
 # unmapped-read extraction itself (via params); the inputs below are their final
 # downstream products, so the BAM is only deleted once all consumers are done.
 rule vcr_sample_12_delete_bam:
@@ -1207,7 +1207,7 @@ rule vcr_sample_12_delete_bam:
     threads: 1
     priority: 100
     params:
-        bam = path + 'results/b-sample/03_mapping/' + base_sample_mapping_method + '/{sample}.bam',
+        bam = path + 'results/b-sample/03_mapping/s/' + base_sample_mapping_method + '/{sample}.bam',
     log:
         path + 'logs/vcr-sample/12_delete_bam/{sample}.log'
     benchmark:

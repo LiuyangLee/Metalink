@@ -92,7 +92,7 @@ rule b_project_01_cat_raw_stats:
             # Check if the output_r_s file exists and has a size greater than 0
             if [ -s {output.r_s} ]; then
                 # Execute sed and awk commands to process the file1 content
-                echo "pass"
+                :
             else
                 # Create a header line in the output_r_s file
                 echo -e "ID\tformat_raw_s\ttype_raw_s\tnum_seqs_raw_s\tsum_len_raw_s\tmin_len_raw_s\tavg_len_raw_s\tmax_len_raw_s" > {output.r_s}
@@ -119,7 +119,7 @@ rule b_project_02_cat_trimmed_stats:
             # Check if the output_r_s file exists and has a size greater than 0
             if [ -s {output.r_s} ]; then
                 # Execute sed and awk commands to process the file1 content
-                echo "pass"
+                :
             else
                 # Create a header line in the output_r_s file
                 echo -e "ID\tformat_trimmed_s\ttype_trimmed_s\tnum_seqs_trimmed_s\tsum_len_trimmed_s\tmin_len_trimmed_s\tavg_len_trimmed_s\tmax_len_trimmed_s" > {output.r_s}

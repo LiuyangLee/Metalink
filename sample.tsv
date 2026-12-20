@@ -1,0 +1,6 @@
+sample	read_1	read_2	read_s	contig_file	mMAG_dir	binning_group
+sample1	/path/to/sample1_r1.fastq.gz	/path/to/sample1_r2.fastq.gz	/path/to/sample1.fastq.gz	/path/to/sample1.contigs.fa	/path/to/sample1_mags_dir/	group_a
+sample2	/path/to/sample2_r1.fastq.gz	/path/to/sample2_r2.fastq.gz	/path/to/sample2.fastq.gz	/path/to/sample2.contigs.fa	/path/to/sample2_mags_dir/	group_a
+sample3	/path/to/sample3_r1.fastq.gz	/path/to/sample3_r2.fastq.gz	/path/to/sample3.fastq.gz	/path/to/sample3.contigs.fa	/path/to/sample3_mags_dir/	group_a
+sample4	/path/to/sample4_r1.fastq.gz	/path/to/sample4_r2.fastq.gz	/path/to/sample4.fastq.gz	/path/to/sample4.contigs.fa	/path/to/sample4_mags_dir/	group_a
+sample5	/path/to/sample5_r1.fastq.gz	/path/to/sample5_r2.fastq.gz	/path/to/sample5.fastq.gz	/path/to/sample5.contigs.fa	/path/to/sample5_mags_dir/	group_a

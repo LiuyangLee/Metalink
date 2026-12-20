@@ -1,4 +1,4 @@
-#!/usr/bin/env Rscript plot_summary.cmd.R
+#!/usr/bin/env Rscript
 suppressPackageStartupMessages({
   library(optparse)
   library(ggplot2)
@@ -13,7 +13,7 @@ option_list <- list(
   make_option(c("-t", "--Tax"),  type = "character", default = "contig_Tax_summary.tsv",
               help = "path to contig_Tax_summary.tsv [default %default]"),
   make_option(c("--TaxFormat"),  type = "character", default = "c",
-              help = "Tax file format: c|read|pmr|mc|cr|vc|vm|mcr|vmc|vcr|vmcr [default %default]"),
+              help = "Tax file format: c|read|pmr|v|mc|cr|vc|vm|mcr|vmc|vcr|vmcr [default %default]"),
   make_option(c("-k", "--ORFKO"),      type = "character", default = "ORF_KO_summary.tsv",
               help = "path to ORF_KO_summary.tsv [default %default]"),
   make_option(c("-a", "--ORFTaxKO"),   type = "character", default = "ORF_Tax_KO_summary.tsv",
@@ -80,6 +80,9 @@ format_defs <- list(
     read = c("Read_Num", "Total_Read", "Proportion")
   ),
   pmr = list(
+    MAG = c("MAG_Num", "Total_MAG", "Proportion")
+  ),
+  v = list(
     MAG = c("MAG_Num", "Total_MAG", "Proportion")
   ),
   mc = list(

@@ -1,24 +1,40 @@
-cd /data1/liliuyang/snakemake/metalink_history/Metalink-0.3.15
+cd /data1/liliuyang/snakemake/metalink_history/Metalink-0.5.0
 
 # metalink main env
 mamba env create -f metalink/envs/metalink-main.yaml
 # Make sure to install the R package mclink before running Metalink.
 # This must be done by the user/account that owns the conda env:
-#   conda activate metalink-main-0.3
+#   conda activate metalink-main-0.5
 #   R
 #   install.packages("mclink")
 
-# for binning-related modes
+# Independent binners: select environments according to --binning-tools.
+# These generate the initial bin sets used by either Binette or MetaWRAP refinement.
+mamba env create -f metalink/envs/metalink-comebin.yaml
+mamba env create -f metalink/envs/metalink-concoct.yaml
+mamba env create -f metalink/envs/metalink-maxbin2.yaml
+mamba env create -f metalink/envs/metalink-metabat2.yaml
+mamba env create -f metalink/envs/metalink-metabinner.yaml
+mamba env create -f metalink/envs/metalink-metacat.yaml
+mamba env create -f metalink/envs/metalink-metadecoder.yaml
+mamba env create -f metalink/envs/metalink-semibin2.yaml
+mamba env create -f metalink/envs/metalink-vamb.yaml
+
+# Default Binette refinement and CheckM2-based MAG quality assessment.
+# This environment contains both Binette and CheckM2.
+mamba env create -f metalink/envs/metalink-checkm2.yaml
+
+# Optional MetaWRAP refinement and CheckM-based MAG quality assessment.
+# MetaWRAP with quality_method=checkm_checkm2 also requires the CheckM2 environment above.
 mamba env create -f metalink/envs/metalink-binning.yaml
 # Make sure to set the CheckM database root before running Metalink.
 # This must be done by the user/account that owns the conda env:
 #   conda activate metalink-binning-0.3
 #   checkm data setRoot /path/to/checkm_db/ # e.g., checkm data setRoot /data/database/metalink_db/checkm_db/checkm_data_2015_01_16
 
-# for MAG-related modes
+# MAG taxonomy and functional annotation
 mamba env create -f metalink/envs/metalink-annotation.yaml
 mamba env create -f metalink/envs/metalink-gtdbtk.yaml
-mamba env create -f metalink/envs/metalink-checkm2.yaml
 
 # for virus-related modes
 mamba env create -f metalink/envs/metalink-genomad.yaml

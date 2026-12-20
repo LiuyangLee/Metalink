@@ -3,7 +3,7 @@
 #' @LastEditors: LiuyangLi
 #' @LastEditTime: 2024-07-20 13:04:22
 #' @FilePath: /liliuyang/R/Rscript.genome/combine_metadata_MAGs.cmd.R
-#' @Description: 新增了 protine_stats 的内容
+#' @Description: 新增了 protein_stats 的内容
 
 #rm(list = ls(all.names = TRUE))
 packages=c("dplyr","optparse","tidyverse","data.table")

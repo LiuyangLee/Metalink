@@ -1,0 +1,6 @@
+name: metalink-semibin-2.6.1
+channels:
+  - conda-forge
+  - bioconda
+dependencies:
+  - semibin =2.6.1

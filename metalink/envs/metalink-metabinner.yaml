@@ -1,0 +1,6 @@
+name: metalink-metabinner-1.4.4
+channels:
+  - conda-forge
+  - bioconda
+dependencies:
+  - metabinner =1.4.4

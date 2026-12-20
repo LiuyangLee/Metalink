@@ -1,7 +1,7 @@
 #!/usr/bin/env Rscript
 # Filter module abundance by completeness threshold
-# Usage: Rscript filter_by_completeness.R [options]
-# Example: Rscript filter_by_completeness.R -a mc_abundance.tsv -c mc_completeness.tsv -o filtered.tsv -t 0.5
+# Usage: Rscript mclink_abundance_filtered_by_completeness.cmd.R [options]
+# Example: Rscript mclink_abundance_filtered_by_completeness.cmd.R -a mc_abundance.tsv -c mc_completeness.tsv -o filtered.tsv -t 0.5
 
 # ============================================================================
 # 0. LOAD REQUIRED PACKAGES
@@ -92,7 +92,7 @@ option_list <- list(
 
 parser <- OptionParser(
   description = "Filter module abundance by completeness threshold. Values in the abundance table whose corresponding completeness is below the threshold are set to zero.",
-  epilogue = "Example: Rscript filter_by_completeness.R -a abundance.tsv -c completeness.tsv -o filtered.tsv -t 0.5",
+  epilogue = "Example: Rscript mclink_abundance_filtered_by_completeness.cmd.R -a abundance.tsv -c completeness.tsv -o filtered.tsv -t 0.5",
   option_list = option_list
 )
 

@@ -101,7 +101,7 @@ def main():
     ap.add_argument('--virus_summaries', required=True,
                     help='file listing per-sample vMAG_summary_info.tsv paths')
     ap.add_argument('--orf_loci', required=True,
-                    help='file listing per-sample bin_ORF_loci paths')
+                    help='file listing per-sample bin_orf_loci paths')
     ap.add_argument('--out_genomes_dir', required=True)
     ap.add_argument('--out_intervals_bed', required=True)
     ap.add_argument('--out_excluded_orfs', required=True)

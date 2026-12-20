@@ -2,14 +2,41 @@
 # -*- coding: utf-8 -*-
 import sys
 import os
+import copy
 import logging
 import multiprocessing
+import re
 import subprocess
 import shlex
 import tempfile
 import time
-import click
+from functools import lru_cache, wraps
+import rich_click as click
+from rich_click import rich_help_rendering
 from pathlib import Path
+from setproctitle import setproctitle
+
+setproctitle('metalink_cli')
+
+click.rich_click.STYLE_OPTION = "bold cyan"
+click.rich_click.STYLE_SWITCH = "bold green"
+click.rich_click.STYLE_METAVAR = "bold yellow"
+click.rich_click.STYLE_OPTIONS_PANEL_BORDER = "bold black"
+click.rich_click.STYLE_COMMANDS_PANEL_BORDER = "bold black"
+
+_original_metavar_col = rich_help_rendering._get_parameter_help_metavar_col
+
+
+def _metavar_col_with_flag_types(param, ctx, formatter, show_range=True):
+    if getattr(param, 'is_flag', False):
+        param = copy.copy(param)
+        param.is_flag = False
+        param.metavar = param.metavar or 'BOOL'
+    return _original_metavar_col(param, ctx, formatter, show_range)
+
+
+rich_help_rendering._get_parameter_help_metavar_col = _metavar_col_with_flag_types
+
 from ruamel.yaml import YAML, CommentedMap
 from ruamel.yaml.scalarstring import SingleQuotedScalarString
 yaml = YAML(typ='rt')
@@ -51,6 +78,30 @@ def _get_nested(d, path, default=None):
             return default
         d = d[k]
     return d
+
+
+def _validate_dbdir(db_dir):
+    if not os.path.isdir(db_dir):
+        raise ValueError(f"-d/--db-dir does not exist or is not a directory: {db_dir}")
+
+
+def _validate_config_dbdir(config, working_dir=None):
+    section = _get_nested(config, ['Directory', 'database'], {})
+    db_dir = str(section.get('DBDIR', ''))
+    uses_dbdir = any(
+        isinstance(value, str) and value and not os.path.isabs(value)
+        for key, value in section.items()
+        if key != 'DBDIR' and not key.endswith(('_db_size', '_db_version'))
+    )
+    if not uses_dbdir:
+        return
+    if not db_dir:
+        raise ValueError("-d/--db-dir is not set in Directory.database.DBDIR")
+    if not os.path.isabs(db_dir):
+        base = working_dir or _get_nested(config, ['Directory', 'work'], '.')
+        db_dir = os.path.abspath(os.path.join(base, db_dir))
+    _validate_dbdir(db_dir)
+
 
 def _warn_zero_kraken2_classification(work_dir, since, bracken_level=None,
                                       bracken_threshold=0):
@@ -222,10 +273,10 @@ def _validate_pmr_iphop_custom_mags_dir(config, mags):
     custom = _get_nested(config, iphop_key, 'none')
     if custom in ('auto_drep99', 'auto_drep95'):
         raise ValueError(
-            "pmr --mags v does not run mMAG dereplication (m-p chain), so "
-            "{} cannot be '{}' (no auto dRep mMAGs are produced). "
-            "Use 'none' or an absolute path to a custom MAGs directory.".format(
-                ' -> '.join(iphop_key), custom)
+            "--virus-iphop-custom-mags-dir-project '{}' cannot be used with "
+            "pmr --mags v because no auto dRep mMAGs are produced. "
+            "Use --virus-iphop-custom-mags-dir-project none or an absolute path "
+            "to a custom MAGs directory.".format(custom)
         )
 
 
@@ -240,8 +291,8 @@ def _validate_bracken_level(config, mode):
     lvl = str(lvl).strip()
     if lvl not in set('DPCOFGS') or len(lvl) != 1:
         raise ValueError(
-            "Invalid bracken_level {!r} in Params_r_sample -> 03_taxonomy; "
-            "choose one of D/P/C/O/F/G/S.".format(lvl))
+            "--reads-taxonomy-bracken-level must be one of D/P/C/O/F/G/S; "
+            "got: {!r}".format(lvl))
     config['Params_r_sample']['03_taxonomy']['bracken_level'] = lvl
 
 
@@ -259,8 +310,8 @@ def _validate_target_stage(config, mode):
     stage = str(stage).strip()
     if stage not in _TARGET_STAGES:
         raise ValueError(
-            "Invalid target_stage {!r} in {}; choose one of {}.".format(
-                stage, ' -> '.join(key), '/'.join(_TARGET_STAGES)))
+            "--target-stage must be one of {}; got: {!r}".format(
+                '/'.join(_TARGET_STAGES), stage))
     config[key[0]][key[1]] = stage
 
 
@@ -269,8 +320,384 @@ def _validate_bin_quality_method(config):
     method = _get_nested(config, key, 'checkm2')
     if method not in ('checkm2', 'checkm_checkm2'):
         raise ValueError(
-            "Invalid quality_method {!r} in {}; choose one of checkm2/checkm_checkm2.".format(
-                method, ' -> '.join(key)))
+            "--bin-quality-method must be one of checkm2/checkm_checkm2; got: {!r}".format(
+                method))
+
+
+BINNING_TOOLS = ('metabat2', 'maxbin2', 'concoct', 'metabinner', 'comebin',
+                 'semibin2', 'vamb', 'metadecoder', 'metacat')
+BINNING_OPTIONS = (
+    tuple('s-' + tool for tool in BINNING_TOOLS)
+    + tuple('m-' + tool for tool in BINNING_TOOLS)
+    + ('c-semibin2', 'c-vamb')
+)
+DEFAULT_BINNING_TOOLS = 's-metabat2,s-maxbin2,s-concoct'
+BINNING_EXTRA_ARGS_DEFAULTS = {
+    'metabat2': '-m 1500',
+    'maxbin2': '-min_contig_length 1500',
+    'concoct': '-l 1500',
+    'metabinner': '--kmer-length 4',
+    'comebin': '-d cpu',
+    'semibin2': '--self-supervised --engine cpu -m 1500',
+    'vamb': '-m 1500 --minfasta 200000',
+    'metadecoder': '--min_sequence_length 2000 --disable_gpu',
+    'metacat': '-m 1500 --swdpgmm-engine cpu',
+}
+BINNING_MODE_DESCRIPTIONS = {
+    's': 'single-sample',
+    'm': 'multi-sample',
+    'c': 'contig-concatenated multi-sample',
+}
+
+
+def _binning_extra_params():
+    params = {}
+    for option in BINNING_OPTIONS:
+        prefix, tool = option.split('-', 1)
+        params['binning_{}_extra_args'.format(option.replace('-', '_'))] = (
+            ['Params_b_sample', '05_binning', option + '_extra_args'],
+            BINNING_EXTRA_ARGS_DEFAULTS[tool], str,
+            '05_binning.{}_extra_args: Extra arguments for {} ({} {}); replaces the full default string.'.format(
+                option, option, BINNING_MODE_DESCRIPTIONS[prefix], tool),
+        )
+    return params
+
+
+def _binning_list(value):
+    if isinstance(value, str):
+        return [item.strip() for item in value.split(',') if item.strip()]
+    return list(value or [])
+
+
+def _binning_needs_groups(config):
+    section = _get_nested(config, ['Params_b_sample', '05_binning'], {})
+    tools = _binning_list(section.get('tools', DEFAULT_BINNING_TOOLS))
+    return any(tool.startswith(('m-', 'c-')) for tool in tools)
+
+
+def _validate_binning_config(config):
+    if _infer_skip_level(config) >= 3:
+        return
+    section = _get_nested(config, ['Params_b_sample', '05_binning'])
+    if not section:
+        return
+    tools = _binning_list(section.get('tools', DEFAULT_BINNING_TOOLS))
+    unknown = set(tools).difference(BINNING_OPTIONS)
+    if unknown:
+        raise ValueError("--binning-tools contains unknown binning configurations: {}; choose from {}".format(
+            ','.join(sorted(unknown)), ','.join(BINNING_OPTIONS)))
+    if not tools:
+        raise ValueError("--binning-tools must select at least one binning configuration")
+    if len(set(tools)) != len(tools):
+        raise ValueError("--binning-tools contains duplicate binning configurations")
+    section['tools'] = ','.join(tools)
+    depth_source = _get_nested(config, ['Params_b_sample', '05_binning_depth', 'source'], 'aemb')
+    if depth_source not in ('aemb', 'bam'):
+        raise ValueError("--binning-depth-source must be aemb or bam; got: {}".format(depth_source))
+    if depth_source == 'aemb':
+        unsupported = {tool for tool in tools if tool.startswith('m-')}.intersection(
+            ('m-comebin', 'm-metadecoder', 'm-metacat'))
+        if unsupported:
+            raise ValueError(
+                "--binning-depth-source aemb cannot supply BAM-only binners: {}; "
+                "use --binning-depth-source bam".format(','.join(sorted(unsupported))))
+    method = _get_nested(config, ['Params_b_sample', '06_bin_refinement', 'method'], 'binette')
+    if method not in ('metawrap', 'binette'):
+        raise ValueError("--bin-refinement-method must be metawrap or binette; got: {}".format(method))
+    quality = _get_nested(config, ['Params_b_sample', '06_bin_checkm', 'quality_method'], 'checkm2')
+    if method == 'binette' and quality != 'checkm2':
+        raise ValueError("--bin-refinement-method binette requires --bin-quality-method checkm2")
+    if method == 'metawrap' and len(tools) > 3:
+        raise ValueError(
+            "--bin-refinement-method metawrap accepts at most three binning configurations "
+            "selected with --binning-tools; use --bin-refinement-method binette for more")
+    depth_method = _get_nested(config, ['Params_b_sample', '05_binning_depth', 'method'], 'mean')
+    if depth_method not in ('mean', 'trimmed_mean'):
+        raise ValueError("--binning-depth-method must be mean or trimmed_mean; got: {}".format(depth_method))
+
+
+def _add_branch_rule(rules, options, paths, requirement, conflict=None):
+    rules.append((tuple(options), tuple(tuple(path) for path in paths), requirement, conflict))
+
+
+def _add_method_branch_rules(rules, config, selector_path, option_name, choices):
+    selected = _get_nested(config, selector_path)
+    if selected is None:
+        return
+    for choice, (subsection, options) in choices.items():
+        if choice != selected:
+            _add_branch_rule(
+                rules, options, [selector_path[:-2] + [subsection]],
+                '--{} {}'.format(option_name, choice)
+            )
+
+
+def _branch_rules(config, mode, mags=None):
+    rules = []
+    skip_level = _infer_skip_level(config)
+
+    assembly_active = mode != 'r' and skip_level < 2
+    if assembly_active and _get_nested(config, ['Params_b_sample', '02_assembly']) is not None:
+        _add_method_branch_rules(
+            rules, config, ['Params_b_sample', '02_assembly', 'method'], 'assembly-method',
+            {
+                'megahit': ('02_megahit', [
+                    'megahit_presets', 'megahit_k_list', 'megahit_min_count',
+                    'megahit_k_min', 'megahit_k_max', 'megahit_k_step', 'megahit_extra_args',
+                ]),
+                'spades': ('02_spades', ['spades_extra_args']),
+                'metaflye': ('02_metaflye', ['metaflye_extra_args']),
+            }
+        )
+        if config['Params_b_sample']['02_assembly']['method'] == 'megahit':
+            megahit = config['Params_b_sample'].get('02_megahit', {})
+            k_list = megahit.get('k_list', '')
+            custom_kmers = [name for name in ('k_min', 'k_max', 'k_step') if megahit.get(name, '') != '']
+            if k_list:
+                _add_branch_rule(
+                    rules,
+                    ['megahit_presets', 'megahit_k_min', 'megahit_k_max', 'megahit_k_step'],
+                    [['Params_b_sample', '02_megahit', name]
+                     for name in ('presets', 'k_min', 'k_max', 'k_step')],
+                    '--megahit-k-list without --megahit-presets or custom --megahit-k-min/--megahit-k-max/--megahit-k-step',
+                    conflict='--megahit-k-list'
+                )
+            elif custom_kmers:
+                _add_branch_rule(
+                    rules, ['megahit_presets'], [['Params_b_sample', '02_megahit', 'presets']],
+                    '--megahit-presets only when no --megahit-k-list or custom k-mer boundary is set',
+                    conflict='custom --megahit-k-min/--megahit-k-max/--megahit-k-step'
+                )
+            elif megahit.get('min_count', '') != '':
+                _add_branch_rule(
+                    rules, ['megahit_min_count'], [['Params_b_sample', '02_megahit', 'min_count']],
+                    '--megahit-k-list or at least one of --megahit-k-min/--megahit-k-max/--megahit-k-step'
+                )
+
+    _add_method_branch_rules(
+        rules, config,
+        ['Params_m_sample', '02_taxonomy', 'MAGs_taxonomy_classify_method'],
+        'mmags-taxonomy-classify-method',
+        {
+            'gtdbtk': ('02_taxonomy_gtdbtk', ['mmags_taxonomy_gtdbtk_extra_args']),
+            'BAT': ('02_taxonomy_BAT', [
+                'mmags_taxonomy_bat_range', 'mmags_taxonomy_bat_fraction',
+                'mmags_taxonomy_bat_extra_args',
+            ]),
+        }
+    )
+    _add_method_branch_rules(
+        rules, config,
+        ['Params_m_sample', '08_function', 'MAGs_function_classify_method'],
+        'mmags-function-classify-method',
+        {
+            'kraken2': ('08_function_kraken2', [
+                'mmags_function_kraken2_confidence', 'mmags_function_kraken2_extra_args',
+            ]),
+            'emapper': ('08_function_emapper', [
+                'mmags_function_emapper_evalue', 'mmags_function_emapper_method',
+                'mmags_function_emapper_query_cover', 'mmags_function_emapper_extra_args',
+            ]),
+        }
+    )
+    if mode != 'r' and skip_level < 3:
+        _add_method_branch_rules(
+            rules, config, ['Params_b_sample', '06_bin_refinement', 'method'],
+            'bin-refinement-method',
+            {
+                'binette': ('06_bin_refinement_binette', ['bin_refinement_binette_contamination_weight']),
+                'metawrap': ('06_bin_refinement_metawrap', [
+                    'bin_refinement_metawrap_max_memory_gb', 'bin_refinement_metawrap_extra_args',
+                ]),
+            }
+        )
+
+    gene_section = ['Params_b_sample', '09_gene_depth']
+    if _get_nested(config, gene_section) is not None:
+        default_gene_source = 'orf' if config.get('read_type') in ('paired-rna', 'single-rna') else 'contig'
+        gene_source = _get_nested(config, gene_section + ['gene_depth_source'], default_gene_source)
+        if gene_source == 'contig':
+            _add_branch_rule(
+                rules,
+                ['orf_min_read_percent_identity', 'orf_min_read_aligned_length'],
+                [gene_section + ['min_read_percent_identity'],
+                 gene_section + ['min_read_aligned_length']],
+                '--gene-depth-source orf'
+            )
+
+    if mode == 'pmr':
+        mags = mags or config.get('mags', 'm')
+        section = ['Params_pmr_{}_sample'.format(mags)]
+        depth_source = _get_nested(config, section + ['03_depth', 'source'], 'aemb')
+        if depth_source == 'aemb':
+            bam_options = [
+                'pmr_mapping_threads', 'pmr_mapping_method',
+                'pmr_mapping_samtools_sort_mem', 'pmr_mapping_extra_args',
+                'coverm_mags_method', 'coverm_mags_read_percent_identity',
+                'coverm_mags_min_read_aligned_length', 'coverm_mags_contig_end_exclusion',
+                'coverm_mags_threads', 'coverm_mags_extra_args',
+                'coverm_contigs_method', 'coverm_contigs_read_percent_identity',
+                'coverm_contigs_min_read_aligned_length', 'coverm_contigs_contig_end_exclusion',
+                'coverm_contigs_threads', 'coverm_contigs_extra_args',
+            ]
+            _add_branch_rule(
+                rules, bam_options,
+                [section + ['03_mapping'], section + ['03_coverm_MAGs'],
+                 section + ['03_coverm_contigs']],
+                '--pmr-depth-source bam'
+            )
+        elif depth_source == 'bam':
+            _add_branch_rule(
+                rules, ['pmr_aemb_extra_args', 'pmr_aemb_threads'],
+                [section + ['03_depth', 'aemb_extra_args'],
+                 section + ['03_depth', 'aemb_threads']],
+                '--pmr-depth-source aemb'
+            )
+        else:
+            raise ValueError("--pmr-depth-source must be aemb or bam; got: {}".format(
+                depth_source))
+
+    binning_section = ['Params_b_sample', '05_binning_depth']
+    if _get_nested(config, binning_section) is not None:
+        depth_options = [
+            'binning_depth_source', 'binning_aemb_extra_args', 'binning_depth_method',
+            'binning_depth_min_read_percent_identity', 'binning_depth_min_read_aligned_length',
+            'binning_depth_contig_end_exclusion', 'binning_depth_min_contig_length',
+            'binning_depth_threads',
+        ]
+        if _infer_skip_level(config) >= 3:
+            _add_branch_rule(
+                rules, depth_options, [binning_section],
+                '--skip-level 0/1/2 with binning depth generation; remove this option when using --skip-level 3'
+            )
+        else:
+            tools = _binning_list(_get_nested(
+                config, ['Params_b_sample', '05_binning', 'tools'], DEFAULT_BINNING_TOOLS))
+            has_multi = any(tool.startswith(('m-', 'c-')) for tool in tools)
+            has_single = any(tool.startswith('s-') for tool in tools)
+            depth_source = _get_nested(config, binning_section + ['source'], 'aemb')
+            if not has_multi:
+                if depth_source == 'aemb':
+                    _add_branch_rule(
+                        rules, ['binning_depth_source'], [binning_section + ['source']],
+                        'bam for s-only binning, or at least one m-/c- binning configuration selected with --binning-tools'
+                    )
+                _add_branch_rule(
+                    rules, ['binning_aemb_extra_args'], [binning_section + ['aemb_extra_args']],
+                    '--binning-depth-source aemb and at least one m-/c- binning configuration selected with --binning-tools'
+                )
+            elif depth_source == 'bam':
+                _add_branch_rule(
+                    rules, ['binning_aemb_extra_args'],
+                    [binning_section + ['aemb_extra_args']],
+                    '--binning-depth-source aemb'
+                )
+            elif not has_single:
+                _add_branch_rule(
+                    rules,
+                    ['binning_depth_method', 'binning_depth_min_read_percent_identity',
+                     'binning_depth_min_read_aligned_length', 'binning_depth_contig_end_exclusion'],
+                    [binning_section + ['method'],
+                     binning_section + ['min_read_percent_identity'],
+                     binning_section + ['min_read_aligned_length'],
+                     binning_section + ['contig_end_exclusion']],
+                    '--binning-depth-source bam'
+                )
+
+    if skip_level >= 1:
+        _add_branch_rule(
+            rules,
+            ['trim_sample_threads', 'trim_length_required', 'trim_n_base_limit',
+             'trim_compression', 'trim_extra_args'],
+            [['Params_b_sample', '01_trim']],
+            '--skip-level 0 with trimming; remove this option when using --skip-level 1/2/3'
+        )
+    if skip_level >= 2:
+        _add_branch_rule(
+            rules,
+            ['assembly_method', 'assembly_threads', 'megahit_presets', 'megahit_k_list',
+             'megahit_min_count', 'megahit_k_min', 'megahit_k_max', 'megahit_k_step',
+             'megahit_extra_args', 'spades_extra_args', 'metaflye_extra_args'],
+            [['Params_b_sample', '02_assembly'], ['Params_b_sample', '02_megahit'],
+             ['Params_b_sample', '02_spades'], ['Params_b_sample', '02_metaflye']],
+            '--skip-level 0/1 with assembly; remove this option when using --skip-level 2/3'
+        )
+    if skip_level >= 3:
+        _add_branch_rule(
+            rules,
+            ['binning_tools', 'binning_threads'] +
+            ['binning_{}_extra_args'.format(option.replace('-', '_')) for option in BINNING_OPTIONS],
+            [['Params_b_sample', '05_binning']],
+            '--skip-level 0/1/2 with binning; remove this option when using --skip-level 3'
+        )
+        _add_branch_rule(
+            rules,
+            ['bin_refinement_method', 'bin_refinement_binette_contamination_weight',
+             'bin_refinement_metawrap_max_memory_gb', 'bin_refinement_metawrap_extra_args'],
+            [['Params_b_sample', '06_bin_refinement'],
+             ['Params_b_sample', '06_bin_refinement_binette'],
+             ['Params_b_sample', '06_bin_refinement_metawrap']],
+            '--skip-level 0/1/2 with bin refinement; remove this option when using --skip-level 3'
+        )
+    elif _get_nested(config, ['Params_b_sample', '05_binning']) is not None:
+        selected = set(_binning_list(_get_nested(
+            config, ['Params_b_sample', '05_binning', 'tools'], DEFAULT_BINNING_TOOLS)))
+        for option in BINNING_OPTIONS:
+            if option not in selected:
+                _add_branch_rule(
+                    rules, ['binning_{}_extra_args'.format(option.replace('-', '_'))],
+                    [['Params_b_sample', '05_binning', option + '_extra_args']],
+                    '--binning-tools to include {}'.format(option)
+                )
+    return rules
+
+
+def _nested_path_present(config, path):
+    current = config
+    for key in path:
+        if not isinstance(current, dict) or key not in current:
+            return False
+        current = current[key]
+    return True
+
+
+def _validate_branch_options(config, mode, cli_values=None, mags=None, from_config=False):
+    errors = []
+    for options, paths, requirement, conflict in _branch_rules(config, mode, mags):
+        if from_config:
+            for path in paths:
+                if _nested_path_present(config, path):
+                    if conflict:
+                        errors.append('config {} cannot be used with {}'.format(' -> '.join(path), conflict))
+                    else:
+                        errors.append('config {} requires {}'.format(' -> '.join(path), requirement))
+        else:
+            for option in options:
+                if (cli_values or {}).get(option) is not None:
+                    if conflict:
+                        errors.append('--{} cannot be used with {}'.format(option.replace('_', '-'), conflict))
+                    else:
+                        errors.append('--{} requires {}'.format(option.replace('_', '-'), requirement))
+    if errors:
+        raise ValueError('Inputs incompatible with the selected workflow branches:\n' +
+                         '\n'.join('  ' + error for error in errors))
+
+
+def _prune_branch_config(config, mode, mags=None):
+    for options, paths, requirement, conflict in _branch_rules(config, mode, mags):
+        for path in paths:
+            parent = _get_nested(config, path[:-1])
+            if isinstance(parent, dict):
+                parent.pop(path[-1], None)
+
+
+def _default_assembly_method(read_type):
+    if read_type in ('paired-rna', 'single-rna'):
+        return 'spades'
+    if read_type in ('pacbio-raw', 'pacbio-corr', 'pacbio-hifi',
+                     'nano-raw', 'nano-corr', 'nano-hq'):
+        return 'metaflye'
+    return 'megahit'
 
 
 def _validate_read_type_assembly_method(config, mode, skip_level=0):
@@ -297,22 +724,23 @@ def _validate_read_type_assembly_method(config, mode, skip_level=0):
     rna_read_types = {'paired-rna', 'single-rna'}
     if read_type in long_read_types and assembly_method != 'metaflye':
         raise ValueError(
-            f"read_type '{read_type}' is a third-generation long read and requires "
-            f"assembly method 'metaflye', got '{assembly_method}'"
+            f"--read-type {read_type} requires --assembly-method metaflye; "
+            f"current assembly method: {assembly_method}"
         )
     if read_type in rna_read_types and assembly_method != 'spades':
         raise ValueError(
-            f"read_type '{read_type}' requires assembly method 'spades' (rnaSPAdes), "
-            f"got '{assembly_method}'"
+            f"--read-type {read_type} requires --assembly-method spades (rnaSPAdes); "
+            f"current assembly method: {assembly_method}"
         )
     if read_type == 'paired' and assembly_method not in {'megahit', 'spades'}:
         raise ValueError(
-            f"read_type 'paired' supports assembly methods 'megahit' or 'spades', "
-            f"got '{assembly_method}'"
+            f"--read-type paired supports --assembly-method megahit or spades; "
+            f"current assembly method: {assembly_method}"
         )
     if read_type == 'single' and assembly_method != 'megahit':
         raise ValueError(
-            f"read_type 'single' supports assembly method 'megahit', got '{assembly_method}'"
+            f"--read-type single requires --assembly-method megahit; "
+            f"current assembly method: {assembly_method}"
         )
 
 
@@ -348,7 +776,7 @@ def get_section_name(prefix):
     # Params_pmr_{mags}_sample: resolved to Params_pmr_{m,v,vm}_* at config time.
     if '{mags}' in parts:
         level_name = level_map.get(parts[-1], parts[-1])
-        return f"pmr (mags-dependent) {level_name} options"
+        return f"pmr {level_name} options"
     # Longest-prefix match: two-segment mode keys (pmr_vm/pmr_m/pmr_v/...)
     # must be tried before single-segment ones, otherwise Params_pmr_m_sample
     # would be parsed as mode 'pmr' + level 'm'.
@@ -377,116 +805,53 @@ def _resolve_mags_placeholder(yaml_path, mags):
 
 
 def _pmr_option_applicable(opt_name, yaml_path, cfg, mags):
-    """Whether a pmr CLI option applies to the active --mags chain.
-
-    Two checks: (1) type-specific threshold options only apply to the chains
-    that use them; (2) the target section/subsection must exist in the
-    per-mags config — options aimed at chains this mags does not run (e.g.
-    virus_* under --mags m, binning/mmags_* under --mags v) would otherwise
-    be written as dead keys nobody reads. Inapplicable options are skipped
-    with a warning (returns False).
-    """
+    """Reject explicit options that do not apply to the active --mags chain."""
     option_name = f"--{opt_name.replace('_', '-')}"
     if opt_name in _PMR_M_TYPE_OPTIONS and mags not in ('m', 'vm'):
-        logging.warning(
-            f"{option_name} only applies to --mags m/vm (mMAG quality thresholds); "
-            f"ignored for --mags {mags}.")
-        return False
+        raise ValueError(
+            f"{option_name} requires --mags m or --mags vm; "
+            f"it is not valid for --mags {mags}.")
     if opt_name in _PMR_V_TYPE_OPTIONS and mags not in ('v', 'vm'):
-        logging.warning(
-            f"{option_name} only applies to --mags v/vm (CheckV quality threshold); "
-            f"ignored for --mags {mags}.")
-        return False
+        raise ValueError(
+            f"{option_name} requires --mags v or --mags vm; "
+            f"it is not valid for --mags {mags}.")
     section = yaml_path[0]
     subsection = yaml_path[1] if len(yaml_path) > 1 else None
     if section not in cfg or (subsection is not None and subsection not in cfg.get(section, {})):
-        logging.warning(
-            f"{option_name} does not apply to --mags {mags} "
-            f"(config has no {' -> '.join(yaml_path[:2])} section); ignored.")
-        return False
+        raise ValueError(
+            f"{option_name} does not apply to --mags {mags}; "
+            "the corresponding workflow chain is not selected.")
     return True
 
 
-class OrderedCommand(click.Command):
-    """Command that groups options by their _section_name attribute."""
+class OrderedCommand(click.RichCommand):
+    """Command with Rich-rendered option panels."""
 
-    def format_options(self, ctx, formatter):
-        from collections import OrderedDict
-        from click.formatting import measure_table, iter_rows, term_len, wrap_text
 
-        sections = OrderedDict()
-        for param in self.get_params(ctx):
-            rv = param.get_help_record(ctx)
-            if rv is not None:
-                section_name = getattr(param, '_section_name', None)
-                if section_name is None:
-                    section_name = 'General options'
-                if section_name not in sections:
-                    sections[section_name] = []
-                sections[section_name].append(rv)
+class AlignedOptionPanel(click.RichOptionPanel):
+    """Option panel with globally aligned option, type, and help columns."""
 
-        mode = ctx.invoked_subcommand or ctx.command.name
-        ordered_sections = ['General options', 'Intermediate files & resources']
-        if mode in _SECTION_ORDER:
-            for sec in _SECTION_ORDER[mode]:
-                if sec not in ordered_sections:
-                    ordered_sections.append(sec)
-        for sec in sections.keys():
-            if sec not in ordered_sections:
-                ordered_sections.append(sec)
+    def get_table(self, command, ctx, formatter):
+        table = super().get_table(command, ctx, formatter)
+        option_widths = []
+        metavar_widths = []
+        for param in command.get_params(ctx):
+            record = param.get_help_record(ctx)
+            if not record or not param.opts:
+                continue
+            option_text = ', '.join(param.opts)
+            if param.secondary_opts:
+                option_text += '/' + ', '.join(param.secondary_opts)
+            option_widths.append(len(option_text))
+            metavar = record[0][len(option_text):].strip()
+            if metavar:
+                metavar_widths.append(len(metavar))
+        if len(table.columns) == 3 and option_widths:
+            table.columns[0].width = max(30, max(option_widths))
+            table.columns[1].width = max(metavar_widths, default=0)
+            table.expand = True
+        return table
 
-        # Calculate global max option name length across ALL sections
-        # for consistent alignment across the entire help page
-        global_max_opt_len = 0
-        for section_name in ordered_sections:
-            if section_name in sections:
-                for row in sections[section_name]:
-                    if row[0]:
-                        global_max_opt_len = max(global_max_opt_len, term_len(row[0]))
-        # first_col = max option width + spacing (minimum 30 + 2)
-        first_col = max(30, global_max_opt_len) + 2
-
-        for section_name in ordered_sections:
-            if section_name in sections:
-                with formatter.section(section_name):
-                    rows = sections[section_name]
-                    for first, second in iter_rows(rows, 2):
-                        formatter.write(f"{'':>{formatter.current_indent}}{first}")
-                        if not second:
-                            formatter.write(chr(10))
-                            continue
-                        spacing = first_col - formatter.current_indent - term_len(first)
-                        if spacing > 0:
-                            formatter.write(" " * spacing)
-                        else:
-                            formatter.write(chr(10))
-                            formatter.write(" " * first_col)
-
-                        text_width = max(formatter.width - first_col - 2, 10)
-                        if second and second[0] == '\b':
-                            # Click convention: a help string starting with \b
-                            # should not be re-formatted. Strip the marker and
-                            # wrap each original line independently so that
-                            # hand-written lists/indentation are preserved while
-                            # still ensuring no individual line exceeds the
-                            # terminal width.
-                            content = second[1:]
-                            if content.startswith('\n'):
-                                content = content[1:]
-                            wrapped_text = '\n'.join(
-                                wrap_text(line, text_width, preserve_paragraphs=True)
-                                for line in content.split('\n')
-                            )
-                        else:
-                            wrapped_text = wrap_text(second, text_width, preserve_paragraphs=True)
-                        lines = wrapped_text.splitlines()
-
-                        if lines:
-                            formatter.write(lines[0] + chr(10))
-                            for line in lines[1:]:
-                                formatter.write(" " * first_col + line + chr(10))
-                        else:
-                            formatter.write(chr(10))
 
 BASE_KEYS = [
     'mode', 'mags', 'threads', 'jobs',
@@ -515,6 +880,27 @@ MODE_SPECIFIC = {
     'vmc':  ['Params_v_sample', 'Params_v_project', 'Params_m_sample', 'Params_m_project', 'Params_c_sample', 'Params_c_project', 'Params_vmc_sample', 'Params_vmc_project'],
     'vmcr': ['Params_v_sample', 'Params_v_project', 'Params_m_sample', 'Params_m_project', 'Params_c_sample', 'Params_c_project', 'Params_vmcr_sample', 'Params_vmcr_project'],
 }
+
+def _fill_missing_config_values(config, defaults):
+    changed = False
+    for key, value in defaults.items():
+        if key not in config:
+            config[key] = copy.deepcopy(value)
+            changed = True
+        elif isinstance(config[key], dict) and isinstance(value, dict):
+            changed = _fill_missing_config_values(config[key], value) or changed
+    return changed
+
+
+def _load_mode_config_defaults(mode, mags=None):
+    config_dir = Path(__file__).with_name('config')
+    template_name = _PMR_MAGS_TEMPLATE[mags] if mode == 'pmr' else mode
+    with open(config_dir / 'template.config.general.yaml') as handle:
+        general = yaml.load(handle)
+    with open(config_dir / f'template.config.{template_name}.yaml') as handle:
+        mode_config = yaml.load(handle)
+    return _merge_configs(general, mode_config)
+
 
 def _merge_configs(general_cfg, mode_cfg):
     """
@@ -642,7 +1028,7 @@ _SINGLE_LIKE_READ_TYPES = {'single', 'single-rna', 'pacbio-raw', 'pacbio-corr', 
                            'nano-raw', 'nano-corr', 'nano-hq'}
 
 
-# pmr --mags v: vMAG chain has no metawrap binning, so skip_level 3 == 2.
+# pmr --mags v: vMAG chain has no base binning, so skip_level 3 == 2.
 _PMR_V_SMKS = {
     0: ['b-trim.smk', 'b-assembly.smk', 'v-s.smk', 'v-p.smk', 'pmr_v.smk'],
     1: ['b-pass_trim.smk', 'b-assembly.smk', 'v-s.smk', 'v-p.smk', 'pmr_v.smk'],
@@ -689,7 +1075,7 @@ def _generated_config_name(mode, cli_overrides):
 
 def _workflow_smk_files(mode, skip_level, mags=None):
     if skip_level not in WORKFLOW_MAP:
-        raise ValueError(f"skip_level must be one of [0/1/2/3], got: {skip_level}")
+        raise ValueError(f"--skip-level must be one of [0/1/2/3], got: {skip_level}")
     if mode == 'pmr':
         mags = mags or 'm'
         if mags == 'v':
@@ -697,7 +1083,7 @@ def _workflow_smk_files(mode, skip_level, mags=None):
         if mags == 'vm':
             return list(_PMR_VM_SMKS[skip_level])
         if mags != 'm':
-            raise ValueError(f"mags must be one of {list(_PMR_MAGS_VALUES)}, got: {mags}")
+            raise ValueError(f"--mags must be one of {list(_PMR_MAGS_VALUES)}, got: {mags}")
     return WORKFLOW_MAP[skip_level][mode]
 
 
@@ -877,6 +1263,8 @@ def make_config(mode, input_tsv, threads, cli_overrides, config_f, db_dir=None,
         _db_section.insert(_insert_pos, _key, SingleQuotedScalarString(_val))
         _insert_pos += 1
 
+    _validate_config_dbdir(cfg, working_dir)
+
     # Resolve database paths that are relative to DBDIR.
     # Absolute paths are preserved so users can override individual tool databases.
     _db_section.setdefault('DBDIR', 'db')
@@ -934,10 +1322,11 @@ def make_config(mode, input_tsv, threads, cli_overrides, config_f, db_dir=None,
 
     # keep_intermediate is a per-category dict in the template; fall back to
     # the built-in defaults if a (legacy) config made it a bool or scalar.
-    _KI_DEFAULTS = {'bam': True, 'drep_data': False, 'vs2_iter0': False, 'assembly': False}
+    _KI_DEFAULTS = {'bam': True, 'multi_bam': False, 'drep_data': False, 'vs2_iter0': False, 'assembly': False}
     _ki = cfg.get('keep_intermediate')
     cfg['keep_intermediate'] = dict(_ki) if isinstance(_ki, dict) else dict(_KI_DEFAULTS)
     for _flag, _cat in (('delete_bam', 'bam'),
+                        ('keep_multi_bam', 'multi_bam'),
                         ('keep_drep_data', 'drep_data'),
                         ('keep_vs2_iter0', 'vs2_iter0'),
                         ('keep_assembly_intermediate', 'assembly')):
@@ -988,6 +1377,8 @@ def make_config(mode, input_tsv, threads, cli_overrides, config_f, db_dir=None,
         user_val = cli_overrides.get(opt_name)
         if opt_name == 'gene_depth_source' and user_val is None:
             user_val = 'orf' if cfg['read_type'] in {'paired-rna', 'single-rna'} else 'contig'
+        if opt_name == 'assembly_method' and user_val is None:
+            user_val = _default_assembly_method(cfg['read_type'])
         if user_val is not None:
             option_name = f"--{opt_name.replace('_', '-')}"
             if mode == 'pmr':
@@ -1009,11 +1400,19 @@ def make_config(mode, input_tsv, threads, cli_overrides, config_f, db_dir=None,
     _validate_bracken_level(cfg, mode)
     _validate_target_stage(cfg, mode)
     _validate_bin_quality_method(cfg)
+    _validate_binning_config(cfg)
+    _validate_branch_options(cfg, mode, cli_overrides, mags=mags)
+    _prune_branch_config(cfg, mode, mags=mags)
 
     _rules_dir = _rules_dir_for(cfg['read_type'])
     _targets_dir = _targets_dir_for(cfg['read_type'])
     cfg['workflow_common_includes'] = ["{}/init.smk".format(_rules_dir)]
+    if mode == 'pmr':
+        cfg['workflow_common_includes'].append('rules/pmr_aemb.smk')
     cfg['workflow_includes'] = ["{}/{}".format(_rules_dir, f) for f in smk_files]
+    if skip_level < 3 and _binning_needs_groups(cfg):
+        binning_index = cfg['workflow_includes'].index("{}/b-binning.smk".format(_rules_dir))
+        cfg['workflow_includes'].insert(binning_index + 1, 'rules/b-multi_binning.smk')
     cfg['workflow_target'] = "{}/targets.{}.smk".format(_targets_dir, mode)
     cfg['workflow_snakefile'] = str(Path(__file__).parent / 'Snakefile')
 
@@ -1146,87 +1545,109 @@ PARAMS_HELP = {
         'mapping_extra_args': (
             ['Params_b_sample', '03_mapping', 'extra_args'], '', str,
             '03_mapping: Extra arguments forwarded to the active mapping aligner (minibwa map, bwa mem, bwa-mem2 mem, or strobealign --use-index), (e.g. "-B 8" for minibwa map).'),
-        'binning_metawrap_depth_threads': (
-            ['Params_b_sample', '05_metawrap_binning_depth', 'threads'], 8, int,
-            '05_metawrap_binning_depth: Threads.'),
-        'binning_min_read_percent_identity': (
-            ['Params_b_sample', '05_metawrap_binning_depth', 'min_read_percent_identity'], 97, float,
-            '05_metawrap_binning_depth: Exclude reads by overall percent identity [0-100] during the binning process, e.g. 97 for 97%.'),
-        'binning_contig_end_exclusion': (
-            ['Params_b_sample', '05_metawrap_binning_depth', 'contig_end_exclusion'], 75, int,
-            '05_metawrap_binning_depth: Exclude bases at the ends of contig sequences used for depth calculation and bining.'),
-        'binning_min_contig_length': (
-            ['Params_b_sample', '05_metawrap_binning_depth', 'min_contig_length'], 1500, int,
-            '05_metawrap_binning_depth: Minimum contig length for binning.'),
         'binning_tools': (
-            ['Params_b_sample', '05_metawrap_binning_depth', 'binning_tools'], 'metabat2,maxbin2,concoct', str,
-            '\b\n05_metawrap_binning_depth: Comma-separated list of binning tools, choose 2 or 3 from [metabat2,maxbin2,concoct].\n'
-            'At least 2 tools recommended for bin_refinement.'),
-        'binning_max_memory_gb': (
-            ['Params_b_sample', '05_metawrap_binning_depth', 'max_memory_gb'], 512, int,
-            '05_metawrap_binning_depth: Maximum memory (GB) for MetaWRAP binning.'),
-        'binning_metawrap_extra_args': (
-            ['Params_b_sample', '05_metawrap_binning_depth', 'extra_args'], '', str,
-            '05_metawrap_binning_depth: Extra arguments forwarded to metaWRAP binning (e.g., "-m 5").'),
-        'metawrap_refinement_max_memory_gb': (
-            ['Params_b_sample', '06_metawrap_bin_refinement', 'max_memory_gb'], 512, int,
-            '06_metawrap_bin_refinement: Maximum memory in GB for MetaWRAP bin_refinement.'),
-        'metawrap_refinement_extra_args': (
-            ['Params_b_sample', '06_metawrap_bin_refinement', 'extra_args'], '', str,
-            '06_metawrap_bin_refinement: Extra arguments forwarded to metaWRAP bin_refinement (e.g., "--remove-ambiguous").'),
+            ['Params_b_sample', '05_binning', 'tools'], DEFAULT_BINNING_TOOLS, str,
+            '\b\n05_binning: Comma-separated binning configuration IDs [s-metabat2,s-maxbin2,s-concoct,s-metabinner,s-comebin,s-semibin2,s-vamb,s-metadecoder,s-metacat,m-metabat2,m-maxbin2,m-concoct,m-metabinner,m-comebin,m-semibin2,m-vamb,m-metadecoder,m-metacat,c-semibin2,c-vamb]. Select any combination. \n'
+            'Prefix meanings: s- = single-sample binning; m- = multi-sample binning using coverage profiles generated by cross-mapping reads from each sample to every assembly in the same binning_group; c- = contig-concatenated multi-sample binning; any m-/c- selection requires a binning_group column in the input TSV.'),
+        'binning_depth_source': (
+            ['Params_b_sample', '05_binning_depth', 'source'], 'aemb', str,
+            '05_binning_depth: Depth source for m-/c- binning configurations [aemb/bam]; only affects m-/c- coverage generation. '
+            '[aemb] uses strobealign --aemb for faster, BAM-free coverage for m-metabat2,m-maxbin2,m-concoct,m-metabinner,m-semibin2,m-vamb,c-semibin2,c-vamb. '
+            '[bam] generates the required m-/c- BAMs with 03_mapping.method for m-comebin,m-metadecoder,m-metacat, m-semibin2/c-semibin2 groups with fewer than five samples, or when CoverM filtering consistency is required. '
+            's- always uses 03_mapping.method and its BAM. '
+            'For CONCOCT, bam uses samtools bedcov for fragment-level coverage; aemb retains contig-level assignment. '
+            'For s-only runs, bam is accepted and aemb is rejected. In mixed runs, aemb applies only to m-/c-. Startup logs list the actual source for each ID.'),
+        'binning_aemb_extra_args': (
+            ['Params_b_sample', '05_binning_depth', 'aemb_extra_args'], '-R 6', str,
+            '05_binning_depth: Extra arguments for strobealign --aemb (only effective with m-/c- binning configurations and --binning-depth-source aemb). '
+            'AEMB jobs use 05_binning_depth.threads (--binning-depth-threads).'),
+        'binning_depth_method': (
+            ['Params_b_sample', '05_binning_depth', 'method'], 'mean', str,
+            '05_binning_depth: CoverM depth statistic for BAM-backed depth [mean/trimmed_mean]; not used by AEMB.'),
+        'binning_depth_min_read_percent_identity': (
+            ['Params_b_sample', '05_binning_depth', 'min_read_percent_identity'], 97, float,
+            '05_binning_depth: Minimum overall read percent identity [0-100] for BAM-backed CoverM depth; AEMB ignores this filter. Default 97.'),
+        'binning_depth_min_read_aligned_length': (
+            ['Params_b_sample', '05_binning_depth', 'min_read_aligned_length'], 0, int,
+            '05_binning_depth: Minimum aligned bases for reads used in BAM-backed CoverM depth; 0 disables this filter. AEMB ignores it.'),
+        'binning_depth_contig_end_exclusion': (
+            ['Params_b_sample', '05_binning_depth', 'contig_end_exclusion'], 75, int,
+            '05_binning_depth: Bases excluded from each contig end for BAM-backed CoverM depth calculation; default 75. AEMB ignores it.'),
+        'binning_depth_min_contig_length': (
+            ['Params_b_sample', '05_binning_depth', 'min_contig_length'], 1500, int,
+            '05_binning_depth: Minimum contig length used for binning and its depth table with both AEMB and BAM; default 1500 bp.'),
+        'binning_depth_threads': (
+            ['Params_b_sample', '05_binning_depth', 'threads'], 8, int,
+            '05_binning_depth: Threads for CoverM and strobealign --aemb depth generation; BAM mapping itself uses 03_mapping.threads (--mapping-threads).'),
+        'binning_threads': (
+            ['Params_b_sample', '05_binning', 'threads'], 8, int,
+            '05_binning: Threads used by every selected binning configuration.'),
+        **_binning_extra_params(),
+        'bin_refinement_method': (
+            ['Params_b_sample', '06_bin_refinement', 'method'], 'binette', str,
+            '06_bin_refinement: Refinement engine [binette/metawrap]. Binette accepts any number of binning configurations and requires CheckM2; MetaWRAP accepts at most three and supports checkm2/checkm_checkm2.'),
+        'bin_refinement_binette_contamination_weight': (
+            ['Params_b_sample', '06_bin_refinement_binette', 'contamination_weight'], 5.0, float,
+            '06_bin_refinement_binette: Contamination weight for Binette candidate scoring: completeness - weight * contamination. Metalink default 5.0; Binette upstream default 2.0.'),
+        'bin_refinement_metawrap_max_memory_gb': (
+            ['Params_b_sample', '06_bin_refinement_metawrap', 'max_memory_gb'], 512, int,
+            '06_bin_refinement_metawrap: Maximum memory in GB for MetaWRAP bin_refinement.'),
+        'bin_refinement_metawrap_extra_args': (
+            ['Params_b_sample', '06_bin_refinement_metawrap', 'extra_args'], '', str,
+            '06_bin_refinement_metawrap: Extra arguments forwarded to metaWRAP bin_refinement (e.g., "--remove-ambiguous").'),
         'bin_quality_method': (
             ['Params_b_sample', '06_bin_checkm', 'quality_method'], 'checkm2', str,
-            '06_bin_checkm: MAG quality assessment method, one of [checkm2/checkm_checkm2].'),
+            '06_bin_checkm: MAG quality method [checkm2/checkm_checkm2]. checkm2 = CheckM2 only; checkm_checkm2 = run both, with CheckM guiding MetaWRAP refinement and dRep and CheckM2 providing additional information.'),
         'bin_checkm_threads': (
             ['Params_b_sample', '06_bin_checkm', 'threads'], 8, int,
-            '06_bin_checkm or 06_bin_checkm2, and 06_metawrap_bin_refinement: Shared threads.'),
+            '06_bin_checkm or 06_bin_checkm2, and 06_bin_refinement_metawrap: Shared threads.'),
         'bin_min_completeness': (
             ['Params_b_sample', '06_bin_checkm', 'min_completeness'], 50, float,
-            '06_bin_checkm or 06_bin_checkm2, and 06_metawrap_bin_refinement: Minimum completeness (%) bin filtering, e.g. 50 for 50%.'),
+            '06_bin_checkm or 06_bin_checkm2, and 06_bin_refinement_metawrap: Minimum completeness (%) bin filtering, e.g. 50 for 50%.'),
         'bin_max_contamination': (
             ['Params_b_sample', '06_bin_checkm', 'max_contamination'], 10, float,
-            '06_bin_checkm or 06_bin_checkm2, and 06_metawrap_bin_refinement: Maximum contamination (%) bin filtering, e.g. 10 for 10%.'),
+            '06_bin_checkm or 06_bin_checkm2, and 06_bin_refinement_metawrap: Maximum contamination (%) bin filtering, e.g. 10 for 10%.'),
         'bin_min_quality_score': (
-            ['Params_b_sample', '06_bin_checkm', 'min_quality_score'], 50, float,
-            '06_bin_checkm or 06_bin_checkm2: Minimum quality score for bin filtering (GTDB-like), QS = completeness - 5*contamination, e.g. 50 for QS>=50.'),
+            ['Params_b_sample', '06_bin_checkm', 'min_quality_score'], 0, float,
+            '06_bin_checkm or 06_bin_checkm2: Minimum quality score for bin filtering (default: 0, no QS filtering; set 50 for QS>=50), QS = completeness - 5*contamination.'),
         'contigs_depth_sample_threads': (
             ['Params_b_sample', '07_contigs_depth', 'threads'], 8, int,
             '07_contigs_depth: Threads.'),
-        'depth_method': (
+        'contigs_depth_method': (
             ['Params_b_sample', '07_contigs_depth', 'method'], 'trimmed_mean', str,
             '07_contigs_depth: CoverM contig depth method: trimmed_mean or mean.'),
-        'depth_min_read_percent_identity': (
+        'contigs_depth_min_read_percent_identity': (
             ['Params_b_sample', '07_contigs_depth', 'min_read_percent_identity'], 95, float,
             '\b\n07_contigs_depth: Exclude reads by overall percent identity [0-100] for contig depth estimation\n'
             'using CoverM --min-read-percent-identity, e.g. 95 for 95%.\n'
             'Reads with percent identity below this threshold are excluded from depth calculation.\n'
             'Higher values increase stringency, retaining only high-quality alignments.'),
-        'depth_min_read_aligned_length': (
+        'contigs_depth_min_read_aligned_length': (
             ['Params_b_sample', '07_contigs_depth', 'min_read_aligned_length'], 45, int,
             '\b\n07_contigs_depth: Minimum aligned bases for reads used in contig depth estimation using CoverM --min-read-aligned-length.\n'
             'Reads with fewer aligned bases are excluded; 0 disables this filter.'),
-        'depth_contig_end_exclusion': (
+        'contigs_depth_contig_end_exclusion': (
             ['Params_b_sample', '07_contigs_depth', 'contig_end_exclusion'], 75, int,
             '\b\n07_contigs_depth: Exclude bases at the ends of contig sequences for depth estimation using CoverM --contig-end-exclusion.\n'
             'Bases within this distance from either end of a contig are ignored when calculating depth,\n'
             'preventing edge effects from partial alignments.'),
-        'depth_min_contig_length': (
+        'contigs_depth_min_contig_length': (
             ['Params_b_sample', '07_contigs_depth', 'min_contig_length'], 300, int,
             '\b\n07_contigs_depth: Minimum contig length for depth estimation [bp], e.g. 300 for 300 bp.\n'
             'Contigs shorter than this threshold are excluded from depth calculation.'),
-        'contigs_prodigal_extra_args': (
+        'contigs_pyrodigal_extra_args': (
             ['Params_b_sample', '07_contigs_depth', 'extra_args'], '', str,
-            '07_contigs_depth: Extra arguments forwarded to prodigal for contig gene prediction (e.g., "-m -n").'),
-        'bin_prodigal_threads': (
-            ['Params_b_sample', '08_bin_prodigal', 'threads'], 8, int,
-            '08_bin_prodigal: Threads.'),
-        'bin_prodigal_extra_args': (
-            ['Params_b_sample', '08_bin_prodigal', 'extra_args'], '', str,
-            '08_bin_prodigal: Extra arguments forwarded to prodigal for MAG gene prediction (e.g., "-m -n").'),
+            '07_contigs_depth: Extra arguments forwarded to pyrodigal for contig gene prediction (e.g., "-m -n").'),
+        'bin_pyrodigal_threads': (
+            ['Params_b_sample', '08_bin_pyrodigal', 'threads'], 8, int,
+            '08_bin_pyrodigal: Threads.'),
+        'bin_pyrodigal_extra_args': (
+            ['Params_b_sample', '08_bin_pyrodigal', 'extra_args'], '', str,
+            '08_bin_pyrodigal: Extra arguments forwarded to pyrodigal for MAG gene prediction (e.g., "-m -n").'),
         'gene_depth_source': (
             ['Params_b_sample', '09_gene_depth', 'gene_depth_source'], 'contig', str,
             '09_gene_depth: Gene depth source: "orf" computes per-ORF depth from the mapping BAM '
-            'and ORF coordinates; "contig" inherits the parent contig depth.'
+            'and ORF coordinates, or by ORF-reference AEMB when --pmr-depth-source aemb; "contig" inherits the parent contig depth.'
             ),
         'orf_min_read_percent_identity': (
             ['Params_b_sample', '09_gene_depth', 'min_read_percent_identity'], 95, float,
@@ -1331,35 +1752,35 @@ PARAMS_HELP = {
         'contigs_depth_sample_threads': (
             ['Params_b_sample', '07_contigs_depth', 'threads'], 8, int,
             '07_contigs_depth: Threads.'),
-        'depth_method': (
+        'contigs_depth_method': (
             ['Params_b_sample', '07_contigs_depth', 'method'], 'trimmed_mean', str,
             '07_contigs_depth: CoverM contig depth method: trimmed_mean or mean.'),
-        'depth_min_read_percent_identity': (
+        'contigs_depth_min_read_percent_identity': (
             ['Params_b_sample', '07_contigs_depth', 'min_read_percent_identity'], 95, float,
             '\b\n07_contigs_depth: Exclude reads by overall percent identity [0-100] for contig depth estimation\n'
             'using CoverM --min-read-percent-identity, e.g. 95 for 95%.\n'
             'Reads with percent identity below this threshold are excluded from depth calculation.\n'
             'Higher values increase stringency, retaining only high-quality alignments.'),
-        'depth_min_read_aligned_length': (
+        'contigs_depth_min_read_aligned_length': (
             ['Params_b_sample', '07_contigs_depth', 'min_read_aligned_length'], 45, int,
             '\b\n07_contigs_depth: Minimum aligned bases for reads used in contig depth estimation using CoverM --min-read-aligned-length.\n'
             'Reads with fewer aligned bases are excluded; 0 disables this filter.'),
-        'depth_contig_end_exclusion': (
+        'contigs_depth_contig_end_exclusion': (
             ['Params_b_sample', '07_contigs_depth', 'contig_end_exclusion'], 75, int,
             '\b\n07_contigs_depth: Exclude bases at the ends of contig sequences for depth estimation using CoverM --contig-end-exclusion.\n'
             'Bases within this distance from either end of a contig are ignored when calculating depth,\n'
             'preventing edge effects from partial alignments.'),
-        'depth_min_contig_length': (
+        'contigs_depth_min_contig_length': (
             ['Params_b_sample', '07_contigs_depth', 'min_contig_length'], 300, int,
             '\b\n07_contigs_depth: Minimum contig length for depth estimation [bp], e.g. 300 for 300 bp.\n'
             'Contigs shorter than this threshold are excluded from depth calculation.'),
-        'contigs_prodigal_extra_args': (
+        'contigs_pyrodigal_extra_args': (
             ['Params_b_sample', '07_contigs_depth', 'extra_args'], '', str,
-            '07_contigs_depth: Extra arguments forwarded to prodigal for contig gene prediction (e.g., "-m -n").'),
+            '07_contigs_depth: Extra arguments forwarded to pyrodigal for contig gene prediction (e.g., "-m -n").'),
         'gene_depth_source': (
             ['Params_b_sample', '09_gene_depth', 'gene_depth_source'], 'contig', str,
             '09_gene_depth: Gene depth source: "orf" computes per-ORF depth from the mapping BAM '
-            'and ORF coordinates; "contig" inherits the parent contig depth.'
+            'and ORF coordinates, or by ORF-reference AEMB when --pmr-depth-source aemb; "contig" inherits the parent contig depth.'
             ),
         'orf_min_read_percent_identity': (
             ['Params_b_sample', '09_gene_depth', 'min_read_percent_identity'], 95, float,
@@ -1661,35 +2082,35 @@ PARAMS_HELP = {
         'contigs_depth_sample_threads': (
             ['Params_b_sample', '07_contigs_depth', 'threads'], 8, int,
             '07_contigs_depth: Threads.'),
-        'depth_method': (
+        'contigs_depth_method': (
             ['Params_b_sample', '07_contigs_depth', 'method'], 'trimmed_mean', str,
             '07_contigs_depth: CoverM contig depth method: trimmed_mean or mean.'),
-        'depth_min_read_percent_identity': (
+        'contigs_depth_min_read_percent_identity': (
             ['Params_b_sample', '07_contigs_depth', 'min_read_percent_identity'], 95, float,
             '\b\n07_contigs_depth: Exclude reads by overall percent identity [0-100] for contig depth estimation\n'
             'using CoverM --min-read-percent-identity, e.g. 95 for 95%.\n'
             'Reads with percent identity below this threshold are excluded from depth calculation.\n'
             'Higher values increase stringency, retaining only high-quality alignments.'),
-        'depth_min_read_aligned_length': (
+        'contigs_depth_min_read_aligned_length': (
             ['Params_b_sample', '07_contigs_depth', 'min_read_aligned_length'], 45, int,
             '\b\n07_contigs_depth: Minimum aligned bases for reads used in contig depth estimation using CoverM --min-read-aligned-length.\n'
             'Reads with fewer aligned bases are excluded; 0 disables this filter.'),
-        'depth_contig_end_exclusion': (
+        'contigs_depth_contig_end_exclusion': (
             ['Params_b_sample', '07_contigs_depth', 'contig_end_exclusion'], 75, int,
             '\b\n07_contigs_depth: Exclude bases at the ends of contig sequences for depth estimation using CoverM --contig-end-exclusion.\n'
             'Bases within this distance from either end of a contig are ignored when calculating depth,\n'
             'preventing edge effects from partial alignments.'),
-        'depth_min_contig_length': (
+        'contigs_depth_min_contig_length': (
             ['Params_b_sample', '07_contigs_depth', 'min_contig_length'], 300, int,
             '\b\n07_contigs_depth: Minimum contig length for depth estimation [bp], e.g. 300 for 300 bp.\n'
             'Contigs shorter than this threshold are excluded from depth calculation.'),
-        'contigs_prodigal_extra_args': (
+        'contigs_pyrodigal_extra_args': (
             ['Params_b_sample', '07_contigs_depth', 'extra_args'], '', str,
-            '07_contigs_depth: Extra arguments forwarded to prodigal for contig gene prediction (e.g., "-m -n").'),
+            '07_contigs_depth: Extra arguments forwarded to pyrodigal for contig gene prediction (e.g., "-m -n").'),
         'gene_depth_source': (
             ['Params_b_sample', '09_gene_depth', 'gene_depth_source'], 'contig', str,
             '09_gene_depth: Gene depth source: "orf" computes per-ORF depth from the mapping BAM '
-            'and ORF coordinates; "contig" inherits the parent contig depth.'
+            'and ORF coordinates, or by ORF-reference AEMB when --pmr-depth-source aemb; "contig" inherits the parent contig depth.'
             ),
         'orf_min_read_percent_identity': (
             ['Params_b_sample', '09_gene_depth', 'min_read_percent_identity'], 95, float,
@@ -2314,87 +2735,109 @@ PARAMS_HELP = {
         'mapping_extra_args': (
             ['Params_b_sample', '03_mapping', 'extra_args'], '', str,
             '03_mapping: Extra arguments forwarded to the active mapping aligner (minibwa map, bwa mem, bwa-mem2 mem, or strobealign --use-index), (e.g. "-B 8" for minibwa map).'),
-        'binning_metawrap_depth_threads': (
-            ['Params_b_sample', '05_metawrap_binning_depth', 'threads'], 8, int,
-            '05_metawrap_binning_depth: Threads.'),
-        'binning_min_read_percent_identity': (
-            ['Params_b_sample', '05_metawrap_binning_depth', 'min_read_percent_identity'], 97, float,
-            '05_metawrap_binning_depth: Exclude reads by overall percent identity [0-100] during the binning process, e.g. 97 for 97%.'),
-        'binning_contig_end_exclusion': (
-            ['Params_b_sample', '05_metawrap_binning_depth', 'contig_end_exclusion'], 75, int,
-            '05_metawrap_binning_depth: Exclude bases at the ends of contig sequences used for depth calculation and bining.'),
-        'binning_min_contig_length': (
-            ['Params_b_sample', '05_metawrap_binning_depth', 'min_contig_length'], 1500, int,
-            '05_metawrap_binning_depth: Minimum contig length for binning.'),
         'binning_tools': (
-            ['Params_b_sample', '05_metawrap_binning_depth', 'binning_tools'], 'metabat2,maxbin2,concoct', str,
-            '\b\n05_metawrap_binning_depth: Comma-separated list of binning tools, choose 2 or 3 from [metabat2,maxbin2,concoct].\n'
-            'At least 2 tools recommended for bin_refinement.'),
-        'binning_max_memory_gb': (
-            ['Params_b_sample', '05_metawrap_binning_depth', 'max_memory_gb'], 512, int,
-            '05_metawrap_binning_depth: Maximum memory (GB) for MetaWRAP binning.'),
-        'binning_metawrap_extra_args': (
-            ['Params_b_sample', '05_metawrap_binning_depth', 'extra_args'], '', str,
-            '05_metawrap_binning_depth: Extra arguments forwarded to metaWRAP binning (e.g., "-m 5").'),
-        'metawrap_refinement_max_memory_gb': (
-            ['Params_b_sample', '06_metawrap_bin_refinement', 'max_memory_gb'], 512, int,
-            '06_metawrap_bin_refinement: Maximum memory in GB for MetaWRAP bin_refinement.'),
-        'metawrap_refinement_extra_args': (
-            ['Params_b_sample', '06_metawrap_bin_refinement', 'extra_args'], '', str,
-            '06_metawrap_bin_refinement: Extra arguments forwarded to metaWRAP bin_refinement (e.g., "--remove-ambiguous").'),
+            ['Params_b_sample', '05_binning', 'tools'], DEFAULT_BINNING_TOOLS, str,
+            '\b\n05_binning: Comma-separated binning configuration IDs [s-metabat2,s-maxbin2,s-concoct,s-metabinner,s-comebin,s-semibin2,s-vamb,s-metadecoder,s-metacat,m-metabat2,m-maxbin2,m-concoct,m-metabinner,m-comebin,m-semibin2,m-vamb,m-metadecoder,m-metacat,c-semibin2,c-vamb]. Select any combination. \n'
+            'Prefix meanings: s- = single-sample binning; m- = multi-sample binning using coverage profiles generated by cross-mapping reads from each sample to every assembly in the same binning_group; c- = contig-concatenated multi-sample binning; any m-/c- selection requires a binning_group column in the input TSV.'),
+        'binning_depth_source': (
+            ['Params_b_sample', '05_binning_depth', 'source'], 'aemb', str,
+            '05_binning_depth: Depth source for m-/c- binning configurations [aemb/bam]; only affects m-/c- coverage generation. '
+            '[aemb] uses strobealign --aemb for faster, BAM-free coverage for m-metabat2,m-maxbin2,m-concoct,m-metabinner,m-semibin2,m-vamb,c-semibin2,c-vamb. '
+            '[bam] generates the required m-/c- BAMs with 03_mapping.method for m-comebin,m-metadecoder,m-metacat, m-semibin2/c-semibin2 groups with fewer than five samples, or when CoverM filtering consistency is required. '
+            's- always uses 03_mapping.method and its BAM. '
+            'For CONCOCT, bam uses samtools bedcov for fragment-level coverage; aemb retains contig-level assignment. '
+            'For s-only runs, bam is accepted and aemb is rejected. In mixed runs, aemb applies only to m-/c-. Startup logs list the actual source for each ID.'),
+        'binning_aemb_extra_args': (
+            ['Params_b_sample', '05_binning_depth', 'aemb_extra_args'], '-R 6', str,
+            '05_binning_depth: Extra arguments for strobealign --aemb (only effective with m-/c- binning configurations and --binning-depth-source aemb). '
+            'AEMB jobs use 05_binning_depth.threads (--binning-depth-threads).'),
+        'binning_depth_method': (
+            ['Params_b_sample', '05_binning_depth', 'method'], 'mean', str,
+            '05_binning_depth: CoverM depth statistic for BAM-backed depth [mean/trimmed_mean]; not used by AEMB.'),
+        'binning_depth_min_read_percent_identity': (
+            ['Params_b_sample', '05_binning_depth', 'min_read_percent_identity'], 97, float,
+            '05_binning_depth: Minimum overall read percent identity [0-100] for BAM-backed CoverM depth; AEMB ignores this filter. Default 97.'),
+        'binning_depth_min_read_aligned_length': (
+            ['Params_b_sample', '05_binning_depth', 'min_read_aligned_length'], 0, int,
+            '05_binning_depth: Minimum aligned bases for reads used in BAM-backed CoverM depth; 0 disables this filter. AEMB ignores it.'),
+        'binning_depth_contig_end_exclusion': (
+            ['Params_b_sample', '05_binning_depth', 'contig_end_exclusion'], 75, int,
+            '05_binning_depth: Bases excluded from each contig end for BAM-backed CoverM depth calculation; default 75. AEMB ignores it.'),
+        'binning_depth_min_contig_length': (
+            ['Params_b_sample', '05_binning_depth', 'min_contig_length'], 1500, int,
+            '05_binning_depth: Minimum contig length used for binning and its depth table with both AEMB and BAM; default 1500 bp.'),
+        'binning_depth_threads': (
+            ['Params_b_sample', '05_binning_depth', 'threads'], 8, int,
+            '05_binning_depth: Threads for CoverM and strobealign --aemb depth generation; BAM mapping itself uses 03_mapping.threads (--mapping-threads).'),
+        'binning_threads': (
+            ['Params_b_sample', '05_binning', 'threads'], 8, int,
+            '05_binning: Threads used by every selected binning configuration.'),
+        **_binning_extra_params(),
+        'bin_refinement_method': (
+            ['Params_b_sample', '06_bin_refinement', 'method'], 'binette', str,
+            '06_bin_refinement: Refinement engine [binette/metawrap]. Binette accepts any number of binning configurations and requires CheckM2; MetaWRAP accepts at most three and supports checkm2/checkm_checkm2.'),
+        'bin_refinement_binette_contamination_weight': (
+            ['Params_b_sample', '06_bin_refinement_binette', 'contamination_weight'], 5.0, float,
+            '06_bin_refinement_binette: Contamination weight for Binette candidate scoring: completeness - weight * contamination. Metalink default 5.0; Binette upstream default 2.0.'),
+        'bin_refinement_metawrap_max_memory_gb': (
+            ['Params_b_sample', '06_bin_refinement_metawrap', 'max_memory_gb'], 512, int,
+            '06_bin_refinement_metawrap: Maximum memory in GB for MetaWRAP bin_refinement.'),
+        'bin_refinement_metawrap_extra_args': (
+            ['Params_b_sample', '06_bin_refinement_metawrap', 'extra_args'], '', str,
+            '06_bin_refinement_metawrap: Extra arguments forwarded to metaWRAP bin_refinement (e.g., "--remove-ambiguous").'),
         'bin_quality_method': (
             ['Params_b_sample', '06_bin_checkm', 'quality_method'], 'checkm2', str,
-            '06_bin_checkm: MAG quality assessment method, one of [checkm2/checkm_checkm2].'),
+            '06_bin_checkm: MAG quality method [checkm2/checkm_checkm2]. checkm2 = CheckM2 only; checkm_checkm2 = run both, with CheckM guiding MetaWRAP refinement and dRep and CheckM2 providing additional information.'),
         'bin_checkm_threads': (
             ['Params_b_sample', '06_bin_checkm', 'threads'], 8, int,
-            '06_bin_checkm or 06_bin_checkm2, and 06_metawrap_bin_refinement: Shared threads.'),
+            '06_bin_checkm or 06_bin_checkm2, and 06_bin_refinement_metawrap: Shared threads.'),
         'bin_min_completeness': (
             ['Params_b_sample', '06_bin_checkm', 'min_completeness'], 50, float,
-            '06_bin_checkm or 06_bin_checkm2, and 06_metawrap_bin_refinement: Minimum completeness (%) bin filtering, e.g. 50 for 50%.'),
+            '06_bin_checkm or 06_bin_checkm2, and 06_bin_refinement_metawrap: Minimum completeness (%) bin filtering, e.g. 50 for 50%.'),
         'bin_max_contamination': (
             ['Params_b_sample', '06_bin_checkm', 'max_contamination'], 10, float,
-            '06_bin_checkm or 06_bin_checkm2, and 06_metawrap_bin_refinement: Maximum contamination (%) bin filtering, e.g. 10 for 10%.'),
+            '06_bin_checkm or 06_bin_checkm2, and 06_bin_refinement_metawrap: Maximum contamination (%) bin filtering, e.g. 10 for 10%.'),
         'bin_min_quality_score': (
-            ['Params_b_sample', '06_bin_checkm', 'min_quality_score'], 50, float,
-            '06_bin_checkm or 06_bin_checkm2: Minimum quality score for bin filtering (GTDB-like), QS = completeness - 5*contamination, e.g. 50 for QS>=50.'),
+            ['Params_b_sample', '06_bin_checkm', 'min_quality_score'], 0, float,
+            '06_bin_checkm or 06_bin_checkm2: Minimum quality score for bin filtering (default: 0, no QS filtering; set 50 for QS>=50), QS = completeness - 5*contamination.'),
         'contigs_depth_sample_threads': (
             ['Params_b_sample', '07_contigs_depth', 'threads'], 8, int,
             '07_contigs_depth: Threads.'),
-        'depth_method': (
+        'contigs_depth_method': (
             ['Params_b_sample', '07_contigs_depth', 'method'], 'trimmed_mean', str,
             '07_contigs_depth: CoverM contig depth method: trimmed_mean or mean.'),
-        'depth_min_read_percent_identity': (
+        'contigs_depth_min_read_percent_identity': (
             ['Params_b_sample', '07_contigs_depth', 'min_read_percent_identity'], 95, float,
             '\b\n07_contigs_depth: Exclude reads by overall percent identity [0-100] for contig depth estimation\n'
             'using CoverM --min-read-percent-identity, e.g. 95 for 95%.\n'
             'Reads with percent identity below this threshold are excluded from depth calculation.\n'
             'Higher values increase stringency, retaining only high-quality alignments.'),
-        'depth_min_read_aligned_length': (
+        'contigs_depth_min_read_aligned_length': (
             ['Params_b_sample', '07_contigs_depth', 'min_read_aligned_length'], 45, int,
             '\b\n07_contigs_depth: Minimum aligned bases for reads used in contig depth estimation using CoverM --min-read-aligned-length.\n'
             'Reads with fewer aligned bases are excluded; 0 disables this filter.'),
-        'depth_contig_end_exclusion': (
+        'contigs_depth_contig_end_exclusion': (
             ['Params_b_sample', '07_contigs_depth', 'contig_end_exclusion'], 75, int,
             '\b\n07_contigs_depth: Exclude bases at the ends of contig sequences for depth estimation using CoverM --contig-end-exclusion.\n'
             'Bases within this distance from either end of a contig are ignored when calculating depth,\n'
             'preventing edge effects from partial alignments.'),
-        'depth_min_contig_length': (
+        'contigs_depth_min_contig_length': (
             ['Params_b_sample', '07_contigs_depth', 'min_contig_length'], 300, int,
             '\b\n07_contigs_depth: Minimum contig length for depth estimation [bp], e.g. 300 for 300 bp.\n'
             'Contigs shorter than this threshold are excluded from depth calculation.'),
-        'contigs_prodigal_extra_args': (
+        'contigs_pyrodigal_extra_args': (
             ['Params_b_sample', '07_contigs_depth', 'extra_args'], '', str,
-            '07_contigs_depth: Extra arguments forwarded to prodigal for contig gene prediction (e.g., "-m -n").'),
-        'bin_prodigal_threads': (
-            ['Params_b_sample', '08_bin_prodigal', 'threads'], 8, int,
-            '08_bin_prodigal: Threads.'),
-        'bin_prodigal_extra_args': (
-            ['Params_b_sample', '08_bin_prodigal', 'extra_args'], '', str,
-            '08_bin_prodigal: Extra arguments forwarded to prodigal for MAG gene prediction (e.g., "-m -n").'),
+            '07_contigs_depth: Extra arguments forwarded to pyrodigal for contig gene prediction (e.g., "-m -n").'),
+        'bin_pyrodigal_threads': (
+            ['Params_b_sample', '08_bin_pyrodigal', 'threads'], 8, int,
+            '08_bin_pyrodigal: Threads.'),
+        'bin_pyrodigal_extra_args': (
+            ['Params_b_sample', '08_bin_pyrodigal', 'extra_args'], '', str,
+            '08_bin_pyrodigal: Extra arguments forwarded to pyrodigal for MAG gene prediction (e.g., "-m -n").'),
         'gene_depth_source': (
             ['Params_b_sample', '09_gene_depth', 'gene_depth_source'], 'contig', str,
             '09_gene_depth: Gene depth source: "orf" computes per-ORF depth from the mapping BAM '
-            'and ORF coordinates; "contig" inherits the parent contig depth.'
+            'and ORF coordinates, or by ORF-reference AEMB when --pmr-depth-source aemb; "contig" inherits the parent contig depth.'
             ),
         'orf_min_read_percent_identity': (
             ['Params_b_sample', '09_gene_depth', 'min_read_percent_identity'], 95, float,
@@ -2783,87 +3226,109 @@ PARAMS_HELP = {
         'mapping_extra_args': (
             ['Params_b_sample', '03_mapping', 'extra_args'], '', str,
             '03_mapping: Extra arguments forwarded to the active mapping aligner (minibwa map, bwa mem, bwa-mem2 mem, or strobealign --use-index), (e.g. "-B 8" for minibwa map).'),
-        'binning_metawrap_depth_threads': (
-            ['Params_b_sample', '05_metawrap_binning_depth', 'threads'], 8, int,
-            '05_metawrap_binning_depth: Threads.'),
-        'binning_min_read_percent_identity': (
-            ['Params_b_sample', '05_metawrap_binning_depth', 'min_read_percent_identity'], 97, float,
-            '05_metawrap_binning_depth: Exclude reads by overall percent identity [0-100] during the binning process, e.g. 97 for 97%.'),
-        'binning_contig_end_exclusion': (
-            ['Params_b_sample', '05_metawrap_binning_depth', 'contig_end_exclusion'], 75, int,
-            '05_metawrap_binning_depth: Exclude bases at the ends of contig sequences used for depth calculation and bining.'),
-        'binning_min_contig_length': (
-            ['Params_b_sample', '05_metawrap_binning_depth', 'min_contig_length'], 1500, int,
-            '05_metawrap_binning_depth: Minimum contig length for binning.'),
         'binning_tools': (
-            ['Params_b_sample', '05_metawrap_binning_depth', 'binning_tools'], 'metabat2,maxbin2,concoct', str,
-            '\b\n05_metawrap_binning_depth: Comma-separated list of binning tools, choose 2 or 3 from [metabat2,maxbin2,concoct].\n'
-            'At least 2 tools recommended for bin_refinement.'),
-        'binning_max_memory_gb': (
-            ['Params_b_sample', '05_metawrap_binning_depth', 'max_memory_gb'], 512, int,
-            '05_metawrap_binning_depth: Maximum memory (GB) for MetaWRAP binning.'),
-        'binning_metawrap_extra_args': (
-            ['Params_b_sample', '05_metawrap_binning_depth', 'extra_args'], '', str,
-            '05_metawrap_binning_depth: Extra arguments forwarded to metaWRAP binning (e.g., "-m 5").'),
-        'metawrap_refinement_max_memory_gb': (
-            ['Params_b_sample', '06_metawrap_bin_refinement', 'max_memory_gb'], 512, int,
-            '06_metawrap_bin_refinement: Maximum memory in GB for MetaWRAP bin_refinement.'),
-        'metawrap_refinement_extra_args': (
-            ['Params_b_sample', '06_metawrap_bin_refinement', 'extra_args'], '', str,
-            '06_metawrap_bin_refinement: Extra arguments forwarded to metaWRAP bin_refinement (e.g., "--remove-ambiguous").'),
+            ['Params_b_sample', '05_binning', 'tools'], DEFAULT_BINNING_TOOLS, str,
+            '\b\n05_binning: Comma-separated binning configuration IDs [s-metabat2,s-maxbin2,s-concoct,s-metabinner,s-comebin,s-semibin2,s-vamb,s-metadecoder,s-metacat,m-metabat2,m-maxbin2,m-concoct,m-metabinner,m-comebin,m-semibin2,m-vamb,m-metadecoder,m-metacat,c-semibin2,c-vamb]. Select any combination. \n'
+            'Prefix meanings: s- = single-sample binning; m- = multi-sample binning using coverage profiles generated by cross-mapping reads from each sample to every assembly in the same binning_group; c- = contig-concatenated multi-sample binning; any m-/c- selection requires a binning_group column in the input TSV.'),
+        'binning_depth_source': (
+            ['Params_b_sample', '05_binning_depth', 'source'], 'aemb', str,
+            '05_binning_depth: Depth source for m-/c- binning configurations [aemb/bam]; only affects m-/c- coverage generation. '
+            '[aemb] uses strobealign --aemb for faster, BAM-free coverage for m-metabat2,m-maxbin2,m-concoct,m-metabinner,m-semibin2,m-vamb,c-semibin2,c-vamb. '
+            '[bam] generates the required m-/c- BAMs with 03_mapping.method for m-comebin,m-metadecoder,m-metacat, m-semibin2/c-semibin2 groups with fewer than five samples, or when CoverM filtering consistency is required. '
+            's- always uses 03_mapping.method and its BAM. '
+            'For CONCOCT, bam uses samtools bedcov for fragment-level coverage; aemb retains contig-level assignment. '
+            'For s-only runs, bam is accepted and aemb is rejected. In mixed runs, aemb applies only to m-/c-. Startup logs list the actual source for each ID.'),
+        'binning_aemb_extra_args': (
+            ['Params_b_sample', '05_binning_depth', 'aemb_extra_args'], '-R 6', str,
+            '05_binning_depth: Extra arguments for strobealign --aemb (only effective with m-/c- binning configurations and --binning-depth-source aemb). '
+            'AEMB jobs use 05_binning_depth.threads (--binning-depth-threads).'),
+        'binning_depth_method': (
+            ['Params_b_sample', '05_binning_depth', 'method'], 'mean', str,
+            '05_binning_depth: CoverM depth statistic for BAM-backed depth [mean/trimmed_mean]; not used by AEMB.'),
+        'binning_depth_min_read_percent_identity': (
+            ['Params_b_sample', '05_binning_depth', 'min_read_percent_identity'], 97, float,
+            '05_binning_depth: Minimum overall read percent identity [0-100] for BAM-backed CoverM depth; AEMB ignores this filter. Default 97.'),
+        'binning_depth_min_read_aligned_length': (
+            ['Params_b_sample', '05_binning_depth', 'min_read_aligned_length'], 0, int,
+            '05_binning_depth: Minimum aligned bases for reads used in BAM-backed CoverM depth; 0 disables this filter. AEMB ignores it.'),
+        'binning_depth_contig_end_exclusion': (
+            ['Params_b_sample', '05_binning_depth', 'contig_end_exclusion'], 75, int,
+            '05_binning_depth: Bases excluded from each contig end for BAM-backed CoverM depth calculation; default 75. AEMB ignores it.'),
+        'binning_depth_min_contig_length': (
+            ['Params_b_sample', '05_binning_depth', 'min_contig_length'], 1500, int,
+            '05_binning_depth: Minimum contig length used for binning and its depth table with both AEMB and BAM; default 1500 bp.'),
+        'binning_depth_threads': (
+            ['Params_b_sample', '05_binning_depth', 'threads'], 8, int,
+            '05_binning_depth: Threads for CoverM and strobealign --aemb depth generation; BAM mapping itself uses 03_mapping.threads (--mapping-threads).'),
+        'binning_threads': (
+            ['Params_b_sample', '05_binning', 'threads'], 8, int,
+            '05_binning: Threads used by every selected binning configuration.'),
+        **_binning_extra_params(),
+        'bin_refinement_method': (
+            ['Params_b_sample', '06_bin_refinement', 'method'], 'binette', str,
+            '06_bin_refinement: Refinement engine [binette/metawrap]. Binette accepts any number of binning configurations and requires CheckM2; MetaWRAP accepts at most three and supports checkm2/checkm_checkm2.'),
+        'bin_refinement_binette_contamination_weight': (
+            ['Params_b_sample', '06_bin_refinement_binette', 'contamination_weight'], 5.0, float,
+            '06_bin_refinement_binette: Contamination weight for Binette candidate scoring: completeness - weight * contamination. Metalink default 5.0; Binette upstream default 2.0.'),
+        'bin_refinement_metawrap_max_memory_gb': (
+            ['Params_b_sample', '06_bin_refinement_metawrap', 'max_memory_gb'], 512, int,
+            '06_bin_refinement_metawrap: Maximum memory in GB for MetaWRAP bin_refinement.'),
+        'bin_refinement_metawrap_extra_args': (
+            ['Params_b_sample', '06_bin_refinement_metawrap', 'extra_args'], '', str,
+            '06_bin_refinement_metawrap: Extra arguments forwarded to metaWRAP bin_refinement (e.g., "--remove-ambiguous").'),
         'bin_quality_method': (
             ['Params_b_sample', '06_bin_checkm', 'quality_method'], 'checkm2', str,
-            '06_bin_checkm: MAG quality assessment method, one of [checkm2/checkm_checkm2].'),
+            '06_bin_checkm: MAG quality method [checkm2/checkm_checkm2]. checkm2 = CheckM2 only; checkm_checkm2 = run both, with CheckM guiding MetaWRAP refinement and dRep and CheckM2 providing additional information.'),
         'bin_checkm_threads': (
             ['Params_b_sample', '06_bin_checkm', 'threads'], 8, int,
-            '06_bin_checkm or 06_bin_checkm2, and 06_metawrap_bin_refinement: Shared threads.'),
+            '06_bin_checkm or 06_bin_checkm2, and 06_bin_refinement_metawrap: Shared threads.'),
         'bin_min_completeness': (
             ['Params_b_sample', '06_bin_checkm', 'min_completeness'], 50, float,
-            '06_bin_checkm or 06_bin_checkm2, and 06_metawrap_bin_refinement: Minimum completeness (%) bin filtering, e.g. 50 for 50%.'),
+            '06_bin_checkm or 06_bin_checkm2, and 06_bin_refinement_metawrap: Minimum completeness (%) bin filtering, e.g. 50 for 50%.'),
         'bin_max_contamination': (
             ['Params_b_sample', '06_bin_checkm', 'max_contamination'], 10, float,
-            '06_bin_checkm or 06_bin_checkm2, and 06_metawrap_bin_refinement: Maximum contamination (%) bin filtering, e.g. 10 for 10%.'),
+            '06_bin_checkm or 06_bin_checkm2, and 06_bin_refinement_metawrap: Maximum contamination (%) bin filtering, e.g. 10 for 10%.'),
         'bin_min_quality_score': (
-            ['Params_b_sample', '06_bin_checkm', 'min_quality_score'], 50, float,
-            '06_bin_checkm or 06_bin_checkm2: Minimum quality score for bin filtering (GTDB-like), QS = completeness - 5*contamination, e.g. 50 for QS>=50.'),
+            ['Params_b_sample', '06_bin_checkm', 'min_quality_score'], 0, float,
+            '06_bin_checkm or 06_bin_checkm2: Minimum quality score for bin filtering (default: 0, no QS filtering; set 50 for QS>=50), QS = completeness - 5*contamination.'),
         'contigs_depth_sample_threads': (
             ['Params_b_sample', '07_contigs_depth', 'threads'], 8, int,
             '07_contigs_depth: Threads.'),
-        'depth_method': (
+        'contigs_depth_method': (
             ['Params_b_sample', '07_contigs_depth', 'method'], 'trimmed_mean', str,
             '07_contigs_depth: CoverM contig depth method: trimmed_mean or mean.'),
-        'depth_min_read_percent_identity': (
+        'contigs_depth_min_read_percent_identity': (
             ['Params_b_sample', '07_contigs_depth', 'min_read_percent_identity'], 95, float,
             '\b\n07_contigs_depth: Exclude reads by overall percent identity [0-100] for contig depth estimation\n'
             'using CoverM --min-read-percent-identity, e.g. 95 for 95%.\n'
             'Reads with percent identity below this threshold are excluded from depth calculation.\n'
             'Higher values increase stringency, retaining only high-quality alignments.'),
-        'depth_min_read_aligned_length': (
+        'contigs_depth_min_read_aligned_length': (
             ['Params_b_sample', '07_contigs_depth', 'min_read_aligned_length'], 45, int,
             '\b\n07_contigs_depth: Minimum aligned bases for reads used in contig depth estimation using CoverM --min-read-aligned-length.\n'
             'Reads with fewer aligned bases are excluded; 0 disables this filter.'),
-        'depth_contig_end_exclusion': (
+        'contigs_depth_contig_end_exclusion': (
             ['Params_b_sample', '07_contigs_depth', 'contig_end_exclusion'], 75, int,
             '\b\n07_contigs_depth: Exclude bases at the ends of contig sequences for depth estimation using CoverM --contig-end-exclusion.\n'
             'Bases within this distance from either end of a contig are ignored when calculating depth,\n'
             'preventing edge effects from partial alignments.'),
-        'depth_min_contig_length': (
+        'contigs_depth_min_contig_length': (
             ['Params_b_sample', '07_contigs_depth', 'min_contig_length'], 300, int,
             '\b\n07_contigs_depth: Minimum contig length for depth estimation [bp], e.g. 300 for 300 bp.\n'
             'Contigs shorter than this threshold are excluded from depth calculation.'),
-        'contigs_prodigal_extra_args': (
+        'contigs_pyrodigal_extra_args': (
             ['Params_b_sample', '07_contigs_depth', 'extra_args'], '', str,
-            '07_contigs_depth: Extra arguments forwarded to prodigal for contig gene prediction (e.g., "-m -n").'),
-        'bin_prodigal_threads': (
-            ['Params_b_sample', '08_bin_prodigal', 'threads'], 8, int,
-            '08_bin_prodigal: Threads.'),
-        'bin_prodigal_extra_args': (
-            ['Params_b_sample', '08_bin_prodigal', 'extra_args'], '', str,
-            '08_bin_prodigal: Extra arguments forwarded to prodigal for MAG gene prediction (e.g., "-m -n").'),
+            '07_contigs_depth: Extra arguments forwarded to pyrodigal for contig gene prediction (e.g., "-m -n").'),
+        'bin_pyrodigal_threads': (
+            ['Params_b_sample', '08_bin_pyrodigal', 'threads'], 8, int,
+            '08_bin_pyrodigal: Threads.'),
+        'bin_pyrodigal_extra_args': (
+            ['Params_b_sample', '08_bin_pyrodigal', 'extra_args'], '', str,
+            '08_bin_pyrodigal: Extra arguments forwarded to pyrodigal for MAG gene prediction (e.g., "-m -n").'),
         'gene_depth_source': (
             ['Params_b_sample', '09_gene_depth', 'gene_depth_source'], 'contig', str,
             '09_gene_depth: Gene depth source: "orf" computes per-ORF depth from the mapping BAM '
-            'and ORF coordinates; "contig" inherits the parent contig depth.'
+            'and ORF coordinates, or by ORF-reference AEMB when --pmr-depth-source aemb; "contig" inherits the parent contig depth.'
             ),
         'orf_min_read_percent_identity': (
             ['Params_b_sample', '09_gene_depth', 'min_read_percent_identity'], 95, float,
@@ -3287,87 +3752,109 @@ PARAMS_HELP = {
         'mapping_extra_args': (
             ['Params_b_sample', '03_mapping', 'extra_args'], '', str,
             '03_mapping: Extra arguments forwarded to the active mapping aligner (minibwa map, bwa mem, bwa-mem2 mem, or strobealign --use-index), (e.g. "-B 8" for minibwa map).'),
-        'binning_metawrap_depth_threads': (
-            ['Params_b_sample', '05_metawrap_binning_depth', 'threads'], 8, int,
-            '05_metawrap_binning_depth: Threads.'),
-        'binning_min_read_percent_identity': (
-            ['Params_b_sample', '05_metawrap_binning_depth', 'min_read_percent_identity'], 97, float,
-            '05_metawrap_binning_depth: Exclude reads by overall percent identity [0-100] during the binning process, e.g. 97 for 97%.'),
-        'binning_contig_end_exclusion': (
-            ['Params_b_sample', '05_metawrap_binning_depth', 'contig_end_exclusion'], 75, int,
-            '05_metawrap_binning_depth: Exclude bases at the ends of contig sequences used for depth calculation and bining.'),
-        'binning_min_contig_length': (
-            ['Params_b_sample', '05_metawrap_binning_depth', 'min_contig_length'], 1500, int,
-            '05_metawrap_binning_depth: Minimum contig length for binning.'),
         'binning_tools': (
-            ['Params_b_sample', '05_metawrap_binning_depth', 'binning_tools'], 'metabat2,maxbin2,concoct', str,
-            '\b\n05_metawrap_binning_depth: Comma-separated list of binning tools, choose 2 or 3 from [metabat2,maxbin2,concoct].\n'
-            'At least 2 tools recommended for bin_refinement.'),
-        'binning_max_memory_gb': (
-            ['Params_b_sample', '05_metawrap_binning_depth', 'max_memory_gb'], 512, int,
-            '05_metawrap_binning_depth: Maximum memory (GB) for MetaWRAP binning.'),
-        'binning_metawrap_extra_args': (
-            ['Params_b_sample', '05_metawrap_binning_depth', 'extra_args'], '', str,
-            '05_metawrap_binning_depth: Extra arguments forwarded to metaWRAP binning (e.g., "-m 5").'),
-        'metawrap_refinement_max_memory_gb': (
-            ['Params_b_sample', '06_metawrap_bin_refinement', 'max_memory_gb'], 512, int,
-            '06_metawrap_bin_refinement: Maximum memory in GB for MetaWRAP bin_refinement.'),
-        'metawrap_refinement_extra_args': (
-            ['Params_b_sample', '06_metawrap_bin_refinement', 'extra_args'], '', str,
-            '06_metawrap_bin_refinement: Extra arguments forwarded to metaWRAP bin_refinement (e.g., "--remove-ambiguous").'),
+            ['Params_b_sample', '05_binning', 'tools'], DEFAULT_BINNING_TOOLS, str,
+            '\b\n05_binning: Comma-separated binning configuration IDs [s-metabat2,s-maxbin2,s-concoct,s-metabinner,s-comebin,s-semibin2,s-vamb,s-metadecoder,s-metacat,m-metabat2,m-maxbin2,m-concoct,m-metabinner,m-comebin,m-semibin2,m-vamb,m-metadecoder,m-metacat,c-semibin2,c-vamb]. Select any combination. \n'
+            'Prefix meanings: s- = single-sample binning; m- = multi-sample binning using coverage profiles generated by cross-mapping reads from each sample to every assembly in the same binning_group; c- = contig-concatenated multi-sample binning; any m-/c- selection requires a binning_group column in the input TSV.'),
+        'binning_depth_source': (
+            ['Params_b_sample', '05_binning_depth', 'source'], 'aemb', str,
+            '05_binning_depth: Depth source for m-/c- binning configurations [aemb/bam]; only affects m-/c- coverage generation. '
+            '[aemb] uses strobealign --aemb for faster, BAM-free coverage for m-metabat2,m-maxbin2,m-concoct,m-metabinner,m-semibin2,m-vamb,c-semibin2,c-vamb. '
+            '[bam] generates the required m-/c- BAMs with 03_mapping.method for m-comebin,m-metadecoder,m-metacat, m-semibin2/c-semibin2 groups with fewer than five samples, or when CoverM filtering consistency is required. '
+            's- always uses 03_mapping.method and its BAM. '
+            'For CONCOCT, bam uses samtools bedcov for fragment-level coverage; aemb retains contig-level assignment. '
+            'For s-only runs, bam is accepted and aemb is rejected. In mixed runs, aemb applies only to m-/c-. Startup logs list the actual source for each ID.'),
+        'binning_aemb_extra_args': (
+            ['Params_b_sample', '05_binning_depth', 'aemb_extra_args'], '-R 6', str,
+            '05_binning_depth: Extra arguments for strobealign --aemb (only effective with m-/c- binning configurations and --binning-depth-source aemb). '
+            'AEMB jobs use 05_binning_depth.threads (--binning-depth-threads).'),
+        'binning_depth_method': (
+            ['Params_b_sample', '05_binning_depth', 'method'], 'mean', str,
+            '05_binning_depth: CoverM depth statistic for BAM-backed depth [mean/trimmed_mean]; not used by AEMB.'),
+        'binning_depth_min_read_percent_identity': (
+            ['Params_b_sample', '05_binning_depth', 'min_read_percent_identity'], 97, float,
+            '05_binning_depth: Minimum overall read percent identity [0-100] for BAM-backed CoverM depth; AEMB ignores this filter. Default 97.'),
+        'binning_depth_min_read_aligned_length': (
+            ['Params_b_sample', '05_binning_depth', 'min_read_aligned_length'], 0, int,
+            '05_binning_depth: Minimum aligned bases for reads used in BAM-backed CoverM depth; 0 disables this filter. AEMB ignores it.'),
+        'binning_depth_contig_end_exclusion': (
+            ['Params_b_sample', '05_binning_depth', 'contig_end_exclusion'], 75, int,
+            '05_binning_depth: Bases excluded from each contig end for BAM-backed CoverM depth calculation; default 75. AEMB ignores it.'),
+        'binning_depth_min_contig_length': (
+            ['Params_b_sample', '05_binning_depth', 'min_contig_length'], 1500, int,
+            '05_binning_depth: Minimum contig length used for binning and its depth table with both AEMB and BAM; default 1500 bp.'),
+        'binning_depth_threads': (
+            ['Params_b_sample', '05_binning_depth', 'threads'], 8, int,
+            '05_binning_depth: Threads for CoverM and strobealign --aemb depth generation; BAM mapping itself uses 03_mapping.threads (--mapping-threads).'),
+        'binning_threads': (
+            ['Params_b_sample', '05_binning', 'threads'], 8, int,
+            '05_binning: Threads used by every selected binning configuration.'),
+        **_binning_extra_params(),
+        'bin_refinement_method': (
+            ['Params_b_sample', '06_bin_refinement', 'method'], 'binette', str,
+            '06_bin_refinement: Refinement engine [binette/metawrap]. Binette accepts any number of binning configurations and requires CheckM2; MetaWRAP accepts at most three and supports checkm2/checkm_checkm2.'),
+        'bin_refinement_binette_contamination_weight': (
+            ['Params_b_sample', '06_bin_refinement_binette', 'contamination_weight'], 5.0, float,
+            '06_bin_refinement_binette: Contamination weight for Binette candidate scoring: completeness - weight * contamination. Metalink default 5.0; Binette upstream default 2.0.'),
+        'bin_refinement_metawrap_max_memory_gb': (
+            ['Params_b_sample', '06_bin_refinement_metawrap', 'max_memory_gb'], 512, int,
+            '06_bin_refinement_metawrap: Maximum memory in GB for MetaWRAP bin_refinement.'),
+        'bin_refinement_metawrap_extra_args': (
+            ['Params_b_sample', '06_bin_refinement_metawrap', 'extra_args'], '', str,
+            '06_bin_refinement_metawrap: Extra arguments forwarded to metaWRAP bin_refinement (e.g., "--remove-ambiguous").'),
         'bin_quality_method': (
             ['Params_b_sample', '06_bin_checkm', 'quality_method'], 'checkm2', str,
-            '06_bin_checkm: MAG quality assessment method, one of [checkm2/checkm_checkm2].'),
+            '06_bin_checkm: MAG quality method [checkm2/checkm_checkm2]. checkm2 = CheckM2 only; checkm_checkm2 = run both, with CheckM guiding MetaWRAP refinement and dRep and CheckM2 providing additional information.'),
         'bin_checkm_threads': (
             ['Params_b_sample', '06_bin_checkm', 'threads'], 8, int,
-            '06_bin_checkm or 06_bin_checkm2, and 06_metawrap_bin_refinement: Shared threads.'),
+            '06_bin_checkm or 06_bin_checkm2, and 06_bin_refinement_metawrap: Shared threads.'),
         'bin_min_completeness': (
             ['Params_b_sample', '06_bin_checkm', 'min_completeness'], 50, float,
-            '06_bin_checkm or 06_bin_checkm2, and 06_metawrap_bin_refinement: Minimum completeness (%) bin filtering, e.g. 50 for 50%.'),
+            '06_bin_checkm or 06_bin_checkm2, and 06_bin_refinement_metawrap: Minimum completeness (%) bin filtering, e.g. 50 for 50%.'),
         'bin_max_contamination': (
             ['Params_b_sample', '06_bin_checkm', 'max_contamination'], 10, float,
-            '06_bin_checkm or 06_bin_checkm2, and 06_metawrap_bin_refinement: Maximum contamination (%) bin filtering, e.g. 10 for 10%.'),
+            '06_bin_checkm or 06_bin_checkm2, and 06_bin_refinement_metawrap: Maximum contamination (%) bin filtering, e.g. 10 for 10%.'),
         'bin_min_quality_score': (
-            ['Params_b_sample', '06_bin_checkm', 'min_quality_score'], 50, float,
-            '06_bin_checkm or 06_bin_checkm2: Minimum quality score for bin filtering (GTDB-like), QS = completeness - 5*contamination, e.g. 50 for QS>=50.'),
+            ['Params_b_sample', '06_bin_checkm', 'min_quality_score'], 0, float,
+            '06_bin_checkm or 06_bin_checkm2: Minimum quality score for bin filtering (default: 0, no QS filtering; set 50 for QS>=50), QS = completeness - 5*contamination.'),
         'contigs_depth_sample_threads': (
             ['Params_b_sample', '07_contigs_depth', 'threads'], 8, int,
             '07_contigs_depth: Threads.'),
-        'depth_method': (
+        'contigs_depth_method': (
             ['Params_b_sample', '07_contigs_depth', 'method'], 'trimmed_mean', str,
             '07_contigs_depth: CoverM contig depth method: trimmed_mean or mean.'),
-        'depth_min_read_percent_identity': (
+        'contigs_depth_min_read_percent_identity': (
             ['Params_b_sample', '07_contigs_depth', 'min_read_percent_identity'], 95, float,
             '\b\n07_contigs_depth: Exclude reads by overall percent identity [0-100] for contig depth estimation\n'
             'using CoverM --min-read-percent-identity, e.g. 95 for 95%.\n'
             'Reads with percent identity below this threshold are excluded from depth calculation.\n'
             'Higher values increase stringency, retaining only high-quality alignments.'),
-        'depth_min_read_aligned_length': (
+        'contigs_depth_min_read_aligned_length': (
             ['Params_b_sample', '07_contigs_depth', 'min_read_aligned_length'], 45, int,
             '\b\n07_contigs_depth: Minimum aligned bases for reads used in contig depth estimation using CoverM --min-read-aligned-length.\n'
             'Reads with fewer aligned bases are excluded; 0 disables this filter.'),
-        'depth_contig_end_exclusion': (
+        'contigs_depth_contig_end_exclusion': (
             ['Params_b_sample', '07_contigs_depth', 'contig_end_exclusion'], 75, int,
             '\b\n07_contigs_depth: Exclude bases at the ends of contig sequences for depth estimation using CoverM --contig-end-exclusion.\n'
             'Bases within this distance from either end of a contig are ignored when calculating depth,\n'
             'preventing edge effects from partial alignments.'),
-        'depth_min_contig_length': (
+        'contigs_depth_min_contig_length': (
             ['Params_b_sample', '07_contigs_depth', 'min_contig_length'], 300, int,
             '\b\n07_contigs_depth: Minimum contig length for depth estimation [bp], e.g. 300 for 300 bp.\n'
             'Contigs shorter than this threshold are excluded from depth calculation.'),
-        'contigs_prodigal_extra_args': (
+        'contigs_pyrodigal_extra_args': (
             ['Params_b_sample', '07_contigs_depth', 'extra_args'], '', str,
-            '07_contigs_depth: Extra arguments forwarded to prodigal for contig gene prediction (e.g., "-m -n").'),
-        'bin_prodigal_threads': (
-            ['Params_b_sample', '08_bin_prodigal', 'threads'], 8, int,
-            '08_bin_prodigal: Threads.'),
-        'bin_prodigal_extra_args': (
-            ['Params_b_sample', '08_bin_prodigal', 'extra_args'], '', str,
-            '08_bin_prodigal: Extra arguments forwarded to prodigal for MAG gene prediction (e.g., "-m -n").'),
+            '07_contigs_depth: Extra arguments forwarded to pyrodigal for contig gene prediction (e.g., "-m -n").'),
+        'bin_pyrodigal_threads': (
+            ['Params_b_sample', '08_bin_pyrodigal', 'threads'], 8, int,
+            '08_bin_pyrodigal: Threads.'),
+        'bin_pyrodigal_extra_args': (
+            ['Params_b_sample', '08_bin_pyrodigal', 'extra_args'], '', str,
+            '08_bin_pyrodigal: Extra arguments forwarded to pyrodigal for MAG gene prediction (e.g., "-m -n").'),
         'gene_depth_source': (
             ['Params_b_sample', '09_gene_depth', 'gene_depth_source'], 'contig', str,
             '09_gene_depth: Gene depth source: "orf" computes per-ORF depth from the mapping BAM '
-            'and ORF coordinates; "contig" inherits the parent contig depth.'
+            'and ORF coordinates, or by ORF-reference AEMB when --pmr-depth-source aemb; "contig" inherits the parent contig depth.'
             ),
         'orf_min_read_percent_identity': (
             ['Params_b_sample', '09_gene_depth', 'min_read_percent_identity'], 95, float,
@@ -3874,87 +4361,109 @@ PARAMS_HELP = {
         'mapping_extra_args': (
             ['Params_b_sample', '03_mapping', 'extra_args'], '', str,
             '03_mapping: Extra arguments forwarded to the active mapping aligner (minibwa map, bwa mem, bwa-mem2 mem, or strobealign --use-index), (e.g. "-B 8" for minibwa map).'),
-        'binning_metawrap_depth_threads': (
-            ['Params_b_sample', '05_metawrap_binning_depth', 'threads'], 8, int,
-            '05_metawrap_binning_depth: Threads.'),
-        'binning_min_read_percent_identity': (
-            ['Params_b_sample', '05_metawrap_binning_depth', 'min_read_percent_identity'], 97, float,
-            '05_metawrap_binning_depth: Exclude reads by overall percent identity [0-100] during the binning process, e.g. 97 for 97%.'),
-        'binning_contig_end_exclusion': (
-            ['Params_b_sample', '05_metawrap_binning_depth', 'contig_end_exclusion'], 75, int,
-            '05_metawrap_binning_depth: Exclude bases at the ends of contig sequences used for depth calculation and bining.'),
-        'binning_min_contig_length': (
-            ['Params_b_sample', '05_metawrap_binning_depth', 'min_contig_length'], 1500, int,
-            '05_metawrap_binning_depth: Minimum contig length for binning.'),
         'binning_tools': (
-            ['Params_b_sample', '05_metawrap_binning_depth', 'binning_tools'], 'metabat2,maxbin2,concoct', str,
-            '\b\n05_metawrap_binning_depth: Comma-separated list of binning tools, choose 2 or 3 from [metabat2,maxbin2,concoct].\n'
-            'At least 2 tools recommended for bin_refinement.'),
-        'binning_max_memory_gb': (
-            ['Params_b_sample', '05_metawrap_binning_depth', 'max_memory_gb'], 512, int,
-            '05_metawrap_binning_depth: Maximum memory (GB) for MetaWRAP binning.'),
-        'binning_metawrap_extra_args': (
-            ['Params_b_sample', '05_metawrap_binning_depth', 'extra_args'], '', str,
-            '05_metawrap_binning_depth: Extra arguments forwarded to metaWRAP binning (e.g., "-m 5").'),
-        'metawrap_refinement_max_memory_gb': (
-            ['Params_b_sample', '06_metawrap_bin_refinement', 'max_memory_gb'], 512, int,
-            '06_metawrap_bin_refinement: Maximum memory in GB for MetaWRAP bin_refinement.'),
-        'metawrap_refinement_extra_args': (
-            ['Params_b_sample', '06_metawrap_bin_refinement', 'extra_args'], '', str,
-            '06_metawrap_bin_refinement: Extra arguments forwarded to metaWRAP bin_refinement (e.g., "--remove-ambiguous").'),
+            ['Params_b_sample', '05_binning', 'tools'], DEFAULT_BINNING_TOOLS, str,
+            '\b\n05_binning: Comma-separated binning configuration IDs [s-metabat2,s-maxbin2,s-concoct,s-metabinner,s-comebin,s-semibin2,s-vamb,s-metadecoder,s-metacat,m-metabat2,m-maxbin2,m-concoct,m-metabinner,m-comebin,m-semibin2,m-vamb,m-metadecoder,m-metacat,c-semibin2,c-vamb]. Select any combination. \n'
+            'Prefix meanings: s- = single-sample binning; m- = multi-sample binning using coverage profiles generated by cross-mapping reads from each sample to every assembly in the same binning_group; c- = contig-concatenated multi-sample binning; any m-/c- selection requires a binning_group column in the input TSV.'),
+        'binning_depth_source': (
+            ['Params_b_sample', '05_binning_depth', 'source'], 'aemb', str,
+            '05_binning_depth: Depth source for m-/c- binning configurations [aemb/bam]; only affects m-/c- coverage generation. '
+            '[aemb] uses strobealign --aemb for faster, BAM-free coverage for m-metabat2,m-maxbin2,m-concoct,m-metabinner,m-semibin2,m-vamb,c-semibin2,c-vamb. '
+            '[bam] generates the required m-/c- BAMs with 03_mapping.method for m-comebin,m-metadecoder,m-metacat, m-semibin2/c-semibin2 groups with fewer than five samples, or when CoverM filtering consistency is required. '
+            's- always uses 03_mapping.method and its BAM. '
+            'For CONCOCT, bam uses samtools bedcov for fragment-level coverage; aemb retains contig-level assignment. '
+            'For s-only runs, bam is accepted and aemb is rejected. In mixed runs, aemb applies only to m-/c-. Startup logs list the actual source for each ID.'),
+        'binning_aemb_extra_args': (
+            ['Params_b_sample', '05_binning_depth', 'aemb_extra_args'], '-R 6', str,
+            '05_binning_depth: Extra arguments for strobealign --aemb (only effective with m-/c- binning configurations and --binning-depth-source aemb). '
+            'AEMB jobs use 05_binning_depth.threads (--binning-depth-threads).'),
+        'binning_depth_method': (
+            ['Params_b_sample', '05_binning_depth', 'method'], 'mean', str,
+            '05_binning_depth: CoverM depth statistic for BAM-backed depth [mean/trimmed_mean]; not used by AEMB.'),
+        'binning_depth_min_read_percent_identity': (
+            ['Params_b_sample', '05_binning_depth', 'min_read_percent_identity'], 97, float,
+            '05_binning_depth: Minimum overall read percent identity [0-100] for BAM-backed CoverM depth; AEMB ignores this filter. Default 97.'),
+        'binning_depth_min_read_aligned_length': (
+            ['Params_b_sample', '05_binning_depth', 'min_read_aligned_length'], 0, int,
+            '05_binning_depth: Minimum aligned bases for reads used in BAM-backed CoverM depth; 0 disables this filter. AEMB ignores it.'),
+        'binning_depth_contig_end_exclusion': (
+            ['Params_b_sample', '05_binning_depth', 'contig_end_exclusion'], 75, int,
+            '05_binning_depth: Bases excluded from each contig end for BAM-backed CoverM depth calculation; default 75. AEMB ignores it.'),
+        'binning_depth_min_contig_length': (
+            ['Params_b_sample', '05_binning_depth', 'min_contig_length'], 1500, int,
+            '05_binning_depth: Minimum contig length used for binning and its depth table with both AEMB and BAM; default 1500 bp.'),
+        'binning_depth_threads': (
+            ['Params_b_sample', '05_binning_depth', 'threads'], 8, int,
+            '05_binning_depth: Threads for CoverM and strobealign --aemb depth generation; BAM mapping itself uses 03_mapping.threads (--mapping-threads).'),
+        'binning_threads': (
+            ['Params_b_sample', '05_binning', 'threads'], 8, int,
+            '05_binning: Threads used by every selected binning configuration.'),
+        **_binning_extra_params(),
+        'bin_refinement_method': (
+            ['Params_b_sample', '06_bin_refinement', 'method'], 'binette', str,
+            '06_bin_refinement: Refinement engine [binette/metawrap]. Binette accepts any number of binning configurations and requires CheckM2; MetaWRAP accepts at most three and supports checkm2/checkm_checkm2.'),
+        'bin_refinement_binette_contamination_weight': (
+            ['Params_b_sample', '06_bin_refinement_binette', 'contamination_weight'], 5.0, float,
+            '06_bin_refinement_binette: Contamination weight for Binette candidate scoring: completeness - weight * contamination. Metalink default 5.0; Binette upstream default 2.0.'),
+        'bin_refinement_metawrap_max_memory_gb': (
+            ['Params_b_sample', '06_bin_refinement_metawrap', 'max_memory_gb'], 512, int,
+            '06_bin_refinement_metawrap: Maximum memory in GB for MetaWRAP bin_refinement.'),
+        'bin_refinement_metawrap_extra_args': (
+            ['Params_b_sample', '06_bin_refinement_metawrap', 'extra_args'], '', str,
+            '06_bin_refinement_metawrap: Extra arguments forwarded to metaWRAP bin_refinement (e.g., "--remove-ambiguous").'),
         'bin_quality_method': (
             ['Params_b_sample', '06_bin_checkm', 'quality_method'], 'checkm2', str,
-            '06_bin_checkm: MAG quality assessment method, one of [checkm2/checkm_checkm2].'),
+            '06_bin_checkm: MAG quality method [checkm2/checkm_checkm2]. checkm2 = CheckM2 only; checkm_checkm2 = run both, with CheckM guiding MetaWRAP refinement and dRep and CheckM2 providing additional information.'),
         'bin_checkm_threads': (
             ['Params_b_sample', '06_bin_checkm', 'threads'], 8, int,
-            '06_bin_checkm or 06_bin_checkm2, and 06_metawrap_bin_refinement: Shared threads.'),
+            '06_bin_checkm or 06_bin_checkm2, and 06_bin_refinement_metawrap: Shared threads.'),
         'bin_min_completeness': (
             ['Params_b_sample', '06_bin_checkm', 'min_completeness'], 50, float,
-            '06_bin_checkm or 06_bin_checkm2, and 06_metawrap_bin_refinement: Minimum completeness (%) bin filtering, e.g. 50 for 50%.'),
+            '06_bin_checkm or 06_bin_checkm2, and 06_bin_refinement_metawrap: Minimum completeness (%) bin filtering, e.g. 50 for 50%.'),
         'bin_max_contamination': (
             ['Params_b_sample', '06_bin_checkm', 'max_contamination'], 10, float,
-            '06_bin_checkm or 06_bin_checkm2, and 06_metawrap_bin_refinement: Maximum contamination (%) bin filtering, e.g. 10 for 10%.'),
+            '06_bin_checkm or 06_bin_checkm2, and 06_bin_refinement_metawrap: Maximum contamination (%) bin filtering, e.g. 10 for 10%.'),
         'bin_min_quality_score': (
-            ['Params_b_sample', '06_bin_checkm', 'min_quality_score'], 50, float,
-            '06_bin_checkm or 06_bin_checkm2: Minimum quality score for bin filtering (GTDB-like), QS = completeness - 5*contamination, e.g. 50 for QS>=50.'),
+            ['Params_b_sample', '06_bin_checkm', 'min_quality_score'], 0, float,
+            '06_bin_checkm or 06_bin_checkm2: Minimum quality score for bin filtering (default: 0, no QS filtering; set 50 for QS>=50), QS = completeness - 5*contamination.'),
         'contigs_depth_sample_threads': (
             ['Params_b_sample', '07_contigs_depth', 'threads'], 8, int,
             '07_contigs_depth: Threads.'),
-        'depth_method': (
+        'contigs_depth_method': (
             ['Params_b_sample', '07_contigs_depth', 'method'], 'trimmed_mean', str,
             '07_contigs_depth: CoverM contig depth method: trimmed_mean or mean.'),
-        'depth_min_read_percent_identity': (
+        'contigs_depth_min_read_percent_identity': (
             ['Params_b_sample', '07_contigs_depth', 'min_read_percent_identity'], 95, float,
             '\b\n07_contigs_depth: Exclude reads by overall percent identity [0-100] for contig depth estimation\n'
             'using CoverM --min-read-percent-identity, e.g. 95 for 95%.\n'
             'Reads with percent identity below this threshold are excluded from depth calculation.\n'
             'Higher values increase stringency, retaining only high-quality alignments.'),
-        'depth_min_read_aligned_length': (
+        'contigs_depth_min_read_aligned_length': (
             ['Params_b_sample', '07_contigs_depth', 'min_read_aligned_length'], 45, int,
             '\b\n07_contigs_depth: Minimum aligned bases for reads used in contig depth estimation using CoverM --min-read-aligned-length.\n'
             'Reads with fewer aligned bases are excluded; 0 disables this filter.'),
-        'depth_contig_end_exclusion': (
+        'contigs_depth_contig_end_exclusion': (
             ['Params_b_sample', '07_contigs_depth', 'contig_end_exclusion'], 75, int,
             '\b\n07_contigs_depth: Exclude bases at the ends of contig sequences for depth estimation using CoverM --contig-end-exclusion.\n'
             'Bases within this distance from either end of a contig are ignored when calculating depth,\n'
             'preventing edge effects from partial alignments.'),
-        'depth_min_contig_length': (
+        'contigs_depth_min_contig_length': (
             ['Params_b_sample', '07_contigs_depth', 'min_contig_length'], 300, int,
             '\b\n07_contigs_depth: Minimum contig length for depth estimation [bp], e.g. 300 for 300 bp.\n'
             'Contigs shorter than this threshold are excluded from depth calculation.'),
-        'contigs_prodigal_extra_args': (
+        'contigs_pyrodigal_extra_args': (
             ['Params_b_sample', '07_contigs_depth', 'extra_args'], '', str,
-            '07_contigs_depth: Extra arguments forwarded to prodigal for contig gene prediction (e.g., "-m -n").'),
-        'bin_prodigal_threads': (
-            ['Params_b_sample', '08_bin_prodigal', 'threads'], 8, int,
-            '08_bin_prodigal: Threads.'),
-        'bin_prodigal_extra_args': (
-            ['Params_b_sample', '08_bin_prodigal', 'extra_args'], '', str,
-            '08_bin_prodigal: Extra arguments forwarded to prodigal for MAG gene prediction (e.g., "-m -n").'),
+            '07_contigs_depth: Extra arguments forwarded to pyrodigal for contig gene prediction (e.g., "-m -n").'),
+        'bin_pyrodigal_threads': (
+            ['Params_b_sample', '08_bin_pyrodigal', 'threads'], 8, int,
+            '08_bin_pyrodigal: Threads.'),
+        'bin_pyrodigal_extra_args': (
+            ['Params_b_sample', '08_bin_pyrodigal', 'extra_args'], '', str,
+            '08_bin_pyrodigal: Extra arguments forwarded to pyrodigal for MAG gene prediction (e.g., "-m -n").'),
         'gene_depth_source': (
             ['Params_b_sample', '09_gene_depth', 'gene_depth_source'], 'contig', str,
             '09_gene_depth: Gene depth source: "orf" computes per-ORF depth from the mapping BAM '
-            'and ORF coordinates; "contig" inherits the parent contig depth.'
+            'and ORF coordinates, or by ORF-reference AEMB when --pmr-depth-source aemb; "contig" inherits the parent contig depth.'
             ),
         'orf_min_read_percent_identity': (
             ['Params_b_sample', '09_gene_depth', 'min_read_percent_identity'], 95, float,
@@ -4259,6 +4768,17 @@ PARAMS_HELP = {
         'virus_iphop_threads_project': (
             ['Params_v_project', '07_iPHoP', 'threads'], 60, int,
             '07_iPHoP: Threads.'),
+        'pmr_depth_source': (
+            ['Params_pmr_{mags}_sample', '03_depth', 'source'], 'aemb', str,
+            '03_depth: PMR depth source [aemb/bam]. aemb uses strobealign --aemb without BAM for contig and length-weighted MAG mean depth; '
+            'when --gene-depth-source orf, a second AEMB pass maps reads to the project ORF reference. '
+            'bam uses 03_mapping.method, CoverM, and coordinate-based ORF depth.'),
+        'pmr_aemb_extra_args': (
+            ['Params_pmr_{mags}_sample', '03_depth', 'aemb_extra_args'], '-R 6', str,
+            '03_depth: Extra arguments for strobealign --aemb; only effective with --pmr-depth-source aemb.'),
+        'pmr_aemb_threads': (
+            ['Params_pmr_{mags}_sample', '03_depth', 'aemb_threads'], 20, int,
+            '03_depth: Threads for PMR strobealign --aemb jobs; BAM mapping uses --pmr-mapping-threads.'),
         'pmr_mapping_threads': (
             ['Params_pmr_{mags}_sample', '03_mapping', 'threads'], 20, int,
             '03_mapping: Threads for [minibwa/bwamem/bwamem2/strobealign].'),
@@ -4551,35 +5071,35 @@ PARAMS_HELP = {
         'contigs_depth_sample_threads': (
             ['Params_b_sample', '07_contigs_depth', 'threads'], 8, int,
             '07_contigs_depth: Threads.'),
-        'depth_method': (
+        'contigs_depth_method': (
             ['Params_b_sample', '07_contigs_depth', 'method'], 'trimmed_mean', str,
             '07_contigs_depth: CoverM contig depth method: trimmed_mean or mean.'),
-        'depth_min_read_percent_identity': (
+        'contigs_depth_min_read_percent_identity': (
             ['Params_b_sample', '07_contigs_depth', 'min_read_percent_identity'], 95, float,
             '\b\n07_contigs_depth: Exclude reads by overall percent identity [0-100] for contig depth estimation\n'
             'using CoverM --min-read-percent-identity, e.g. 95 for 95%.\n'
             'Reads with percent identity below this threshold are excluded from depth calculation.\n'
             'Higher values increase stringency, retaining only high-quality alignments.'),
-        'depth_min_read_aligned_length': (
+        'contigs_depth_min_read_aligned_length': (
             ['Params_b_sample', '07_contigs_depth', 'min_read_aligned_length'], 45, int,
             '\b\n07_contigs_depth: Minimum aligned bases for reads used in contig depth estimation using CoverM --min-read-aligned-length.\n'
             'Reads with fewer aligned bases are excluded; 0 disables this filter.'),
-        'depth_contig_end_exclusion': (
+        'contigs_depth_contig_end_exclusion': (
             ['Params_b_sample', '07_contigs_depth', 'contig_end_exclusion'], 75, int,
             '\b\n07_contigs_depth: Exclude bases at the ends of contig sequences for depth estimation using CoverM --contig-end-exclusion.\n'
             'Bases within this distance from either end of a contig are ignored when calculating depth,\n'
             'preventing edge effects from partial alignments.'),
-        'depth_min_contig_length': (
+        'contigs_depth_min_contig_length': (
             ['Params_b_sample', '07_contigs_depth', 'min_contig_length'], 300, int,
             '\b\n07_contigs_depth: Minimum contig length for depth estimation [bp], e.g. 300 for 300 bp.\n'
             'Contigs shorter than this threshold are excluded from depth calculation.'),
-        'contigs_prodigal_extra_args': (
+        'contigs_pyrodigal_extra_args': (
             ['Params_b_sample', '07_contigs_depth', 'extra_args'], '', str,
-            '07_contigs_depth: Extra arguments forwarded to prodigal for contig gene prediction (e.g., "-m -n").'),
+            '07_contigs_depth: Extra arguments forwarded to pyrodigal for contig gene prediction (e.g., "-m -n").'),
         'gene_depth_source': (
             ['Params_b_sample', '09_gene_depth', 'gene_depth_source'], 'contig', str,
             '09_gene_depth: Gene depth source: "orf" computes per-ORF depth from the mapping BAM '
-            'and ORF coordinates; "contig" inherits the parent contig depth.'
+            'and ORF coordinates, or by ORF-reference AEMB when --pmr-depth-source aemb; "contig" inherits the parent contig depth.'
             ),
         'orf_min_read_percent_identity': (
             ['Params_b_sample', '09_gene_depth', 'min_read_percent_identity'], 95, float,
@@ -4815,87 +5335,109 @@ PARAMS_HELP = {
         'mapping_extra_args': (
             ['Params_b_sample', '03_mapping', 'extra_args'], '', str,
             '03_mapping: Extra arguments forwarded to the active mapping aligner (minibwa map, bwa mem, bwa-mem2 mem, or strobealign --use-index), (e.g. "-B 8" for minibwa map).'),
-        'binning_metawrap_depth_threads': (
-            ['Params_b_sample', '05_metawrap_binning_depth', 'threads'], 8, int,
-            '05_metawrap_binning_depth: Threads.'),
-        'binning_min_read_percent_identity': (
-            ['Params_b_sample', '05_metawrap_binning_depth', 'min_read_percent_identity'], 97, float,
-            '05_metawrap_binning_depth: Exclude reads by overall percent identity [0-100] during the binning process, e.g. 97 for 97%.'),
-        'binning_contig_end_exclusion': (
-            ['Params_b_sample', '05_metawrap_binning_depth', 'contig_end_exclusion'], 75, int,
-            '05_metawrap_binning_depth: Exclude bases at the ends of contig sequences used for depth calculation and bining.'),
-        'binning_min_contig_length': (
-            ['Params_b_sample', '05_metawrap_binning_depth', 'min_contig_length'], 1500, int,
-            '05_metawrap_binning_depth: Minimum contig length for binning.'),
         'binning_tools': (
-            ['Params_b_sample', '05_metawrap_binning_depth', 'binning_tools'], 'metabat2,maxbin2,concoct', str,
-            '\b\n05_metawrap_binning_depth: Comma-separated list of binning tools, choose 2 or 3 from [metabat2,maxbin2,concoct].\n'
-            'At least 2 tools recommended for bin_refinement.'),
-        'binning_max_memory_gb': (
-            ['Params_b_sample', '05_metawrap_binning_depth', 'max_memory_gb'], 512, int,
-            '05_metawrap_binning_depth: Maximum memory (GB) for MetaWRAP binning.'),
-        'binning_metawrap_extra_args': (
-            ['Params_b_sample', '05_metawrap_binning_depth', 'extra_args'], '', str,
-            '05_metawrap_binning_depth: Extra arguments forwarded to metaWRAP binning (e.g., "-m 5").'),
-        'metawrap_refinement_max_memory_gb': (
-            ['Params_b_sample', '06_metawrap_bin_refinement', 'max_memory_gb'], 512, int,
-            '06_metawrap_bin_refinement: Maximum memory in GB for MetaWRAP bin_refinement.'),
-        'metawrap_refinement_extra_args': (
-            ['Params_b_sample', '06_metawrap_bin_refinement', 'extra_args'], '', str,
-            '06_metawrap_bin_refinement: Extra arguments forwarded to metaWRAP bin_refinement (e.g., "--remove-ambiguous").'),
+            ['Params_b_sample', '05_binning', 'tools'], DEFAULT_BINNING_TOOLS, str,
+            '\b\n05_binning: Comma-separated binning configuration IDs [s-metabat2,s-maxbin2,s-concoct,s-metabinner,s-comebin,s-semibin2,s-vamb,s-metadecoder,s-metacat,m-metabat2,m-maxbin2,m-concoct,m-metabinner,m-comebin,m-semibin2,m-vamb,m-metadecoder,m-metacat,c-semibin2,c-vamb]. Select any combination. \n'
+            'Prefix meanings: s- = single-sample binning; m- = multi-sample binning using coverage profiles generated by cross-mapping reads from each sample to every assembly in the same binning_group; c- = contig-concatenated multi-sample binning; any m-/c- selection requires a binning_group column in the input TSV.'),
+        'binning_depth_source': (
+            ['Params_b_sample', '05_binning_depth', 'source'], 'aemb', str,
+            '05_binning_depth: Depth source for m-/c- binning configurations [aemb/bam]; only affects m-/c- coverage generation. '
+            '[aemb] uses strobealign --aemb for faster, BAM-free coverage for m-metabat2,m-maxbin2,m-concoct,m-metabinner,m-semibin2,m-vamb,c-semibin2,c-vamb. '
+            '[bam] generates the required m-/c- BAMs with 03_mapping.method for m-comebin,m-metadecoder,m-metacat, m-semibin2/c-semibin2 groups with fewer than five samples, or when CoverM filtering consistency is required. '
+            's- always uses 03_mapping.method and its BAM. '
+            'For CONCOCT, bam uses samtools bedcov for fragment-level coverage; aemb retains contig-level assignment. '
+            'For s-only runs, bam is accepted and aemb is rejected. In mixed runs, aemb applies only to m-/c-. Startup logs list the actual source for each ID.'),
+        'binning_aemb_extra_args': (
+            ['Params_b_sample', '05_binning_depth', 'aemb_extra_args'], '-R 6', str,
+            '05_binning_depth: Extra arguments for strobealign --aemb (only effective with m-/c- binning configurations and --binning-depth-source aemb). '
+            'AEMB jobs use 05_binning_depth.threads (--binning-depth-threads).'),
+        'binning_depth_method': (
+            ['Params_b_sample', '05_binning_depth', 'method'], 'mean', str,
+            '05_binning_depth: CoverM depth statistic for BAM-backed depth [mean/trimmed_mean]; not used by AEMB.'),
+        'binning_depth_min_read_percent_identity': (
+            ['Params_b_sample', '05_binning_depth', 'min_read_percent_identity'], 97, float,
+            '05_binning_depth: Minimum overall read percent identity [0-100] for BAM-backed CoverM depth; AEMB ignores this filter. Default 97.'),
+        'binning_depth_min_read_aligned_length': (
+            ['Params_b_sample', '05_binning_depth', 'min_read_aligned_length'], 0, int,
+            '05_binning_depth: Minimum aligned bases for reads used in BAM-backed CoverM depth; 0 disables this filter. AEMB ignores it.'),
+        'binning_depth_contig_end_exclusion': (
+            ['Params_b_sample', '05_binning_depth', 'contig_end_exclusion'], 75, int,
+            '05_binning_depth: Bases excluded from each contig end for BAM-backed CoverM depth calculation; default 75. AEMB ignores it.'),
+        'binning_depth_min_contig_length': (
+            ['Params_b_sample', '05_binning_depth', 'min_contig_length'], 1500, int,
+            '05_binning_depth: Minimum contig length used for binning and its depth table with both AEMB and BAM; default 1500 bp.'),
+        'binning_depth_threads': (
+            ['Params_b_sample', '05_binning_depth', 'threads'], 8, int,
+            '05_binning_depth: Threads for CoverM and strobealign --aemb depth generation; BAM mapping itself uses 03_mapping.threads (--mapping-threads).'),
+        'binning_threads': (
+            ['Params_b_sample', '05_binning', 'threads'], 8, int,
+            '05_binning: Threads used by every selected binning configuration.'),
+        **_binning_extra_params(),
+        'bin_refinement_method': (
+            ['Params_b_sample', '06_bin_refinement', 'method'], 'binette', str,
+            '06_bin_refinement: Refinement engine [binette/metawrap]. Binette accepts any number of binning configurations and requires CheckM2; MetaWRAP accepts at most three and supports checkm2/checkm_checkm2.'),
+        'bin_refinement_binette_contamination_weight': (
+            ['Params_b_sample', '06_bin_refinement_binette', 'contamination_weight'], 5.0, float,
+            '06_bin_refinement_binette: Contamination weight for Binette candidate scoring: completeness - weight * contamination. Metalink default 5.0; Binette upstream default 2.0.'),
+        'bin_refinement_metawrap_max_memory_gb': (
+            ['Params_b_sample', '06_bin_refinement_metawrap', 'max_memory_gb'], 512, int,
+            '06_bin_refinement_metawrap: Maximum memory in GB for MetaWRAP bin_refinement.'),
+        'bin_refinement_metawrap_extra_args': (
+            ['Params_b_sample', '06_bin_refinement_metawrap', 'extra_args'], '', str,
+            '06_bin_refinement_metawrap: Extra arguments forwarded to metaWRAP bin_refinement (e.g., "--remove-ambiguous").'),
         'bin_quality_method': (
             ['Params_b_sample', '06_bin_checkm', 'quality_method'], 'checkm2', str,
-            '06_bin_checkm: MAG quality assessment method, one of [checkm2/checkm_checkm2].'),
+            '06_bin_checkm: MAG quality method [checkm2/checkm_checkm2]. checkm2 = CheckM2 only; checkm_checkm2 = run both, with CheckM guiding MetaWRAP refinement and dRep and CheckM2 providing additional information.'),
         'bin_checkm_threads': (
             ['Params_b_sample', '06_bin_checkm', 'threads'], 8, int,
-            '06_bin_checkm or 06_bin_checkm2, and 06_metawrap_bin_refinement: Shared threads.'),
+            '06_bin_checkm or 06_bin_checkm2, and 06_bin_refinement_metawrap: Shared threads.'),
         'bin_min_completeness': (
             ['Params_b_sample', '06_bin_checkm', 'min_completeness'], 50, float,
-            '06_bin_checkm or 06_bin_checkm2, and 06_metawrap_bin_refinement: Minimum completeness (%) bin filtering, e.g. 50 for 50%.'),
+            '06_bin_checkm or 06_bin_checkm2, and 06_bin_refinement_metawrap: Minimum completeness (%) bin filtering, e.g. 50 for 50%.'),
         'bin_max_contamination': (
             ['Params_b_sample', '06_bin_checkm', 'max_contamination'], 10, float,
-            '06_bin_checkm or 06_bin_checkm2, and 06_metawrap_bin_refinement: Maximum contamination (%) bin filtering, e.g. 10 for 10%.'),
+            '06_bin_checkm or 06_bin_checkm2, and 06_bin_refinement_metawrap: Maximum contamination (%) bin filtering, e.g. 10 for 10%.'),
         'bin_min_quality_score': (
-            ['Params_b_sample', '06_bin_checkm', 'min_quality_score'], 50, float,
-            '06_bin_checkm or 06_bin_checkm2: Minimum quality score for bin filtering (GTDB-like), QS = completeness - 5*contamination, e.g. 50 for QS>=50.'),
+            ['Params_b_sample', '06_bin_checkm', 'min_quality_score'], 0, float,
+            '06_bin_checkm or 06_bin_checkm2: Minimum quality score for bin filtering (default: 0, no QS filtering; set 50 for QS>=50), QS = completeness - 5*contamination.'),
         'contigs_depth_sample_threads': (
             ['Params_b_sample', '07_contigs_depth', 'threads'], 8, int,
             '07_contigs_depth: Threads.'),
-        'depth_method': (
+        'contigs_depth_method': (
             ['Params_b_sample', '07_contigs_depth', 'method'], 'trimmed_mean', str,
             '07_contigs_depth: CoverM contig depth method: trimmed_mean or mean.'),
-        'depth_min_read_percent_identity': (
+        'contigs_depth_min_read_percent_identity': (
             ['Params_b_sample', '07_contigs_depth', 'min_read_percent_identity'], 95, float,
             '\b\n07_contigs_depth: Exclude reads by overall percent identity [0-100] for contig depth estimation\n'
             'using CoverM --min-read-percent-identity, e.g. 95 for 95%.\n'
             'Reads with percent identity below this threshold are excluded from depth calculation.\n'
             'Higher values increase stringency, retaining only high-quality alignments.'),
-        'depth_min_read_aligned_length': (
+        'contigs_depth_min_read_aligned_length': (
             ['Params_b_sample', '07_contigs_depth', 'min_read_aligned_length'], 45, int,
             '\b\n07_contigs_depth: Minimum aligned bases for reads used in contig depth estimation using CoverM --min-read-aligned-length.\n'
             'Reads with fewer aligned bases are excluded; 0 disables this filter.'),
-        'depth_contig_end_exclusion': (
+        'contigs_depth_contig_end_exclusion': (
             ['Params_b_sample', '07_contigs_depth', 'contig_end_exclusion'], 75, int,
             '\b\n07_contigs_depth: Exclude bases at the ends of contig sequences for depth estimation using CoverM --contig-end-exclusion.\n'
             'Bases within this distance from either end of a contig are ignored when calculating depth,\n'
             'preventing edge effects from partial alignments.'),
-        'depth_min_contig_length': (
+        'contigs_depth_min_contig_length': (
             ['Params_b_sample', '07_contigs_depth', 'min_contig_length'], 300, int,
             '\b\n07_contigs_depth: Minimum contig length for depth estimation [bp], e.g. 300 for 300 bp.\n'
             'Contigs shorter than this threshold are excluded from depth calculation.'),
-        'contigs_prodigal_extra_args': (
+        'contigs_pyrodigal_extra_args': (
             ['Params_b_sample', '07_contigs_depth', 'extra_args'], '', str,
-            '07_contigs_depth: Extra arguments forwarded to prodigal for contig gene prediction (e.g., "-m -n").'),
-        'bin_prodigal_threads': (
-            ['Params_b_sample', '08_bin_prodigal', 'threads'], 8, int,
-            '08_bin_prodigal: Threads.'),
-        'bin_prodigal_extra_args': (
-            ['Params_b_sample', '08_bin_prodigal', 'extra_args'], '', str,
-            '08_bin_prodigal: Extra arguments forwarded to prodigal for MAG gene prediction (e.g., "-m -n").'),
+            '07_contigs_depth: Extra arguments forwarded to pyrodigal for contig gene prediction (e.g., "-m -n").'),
+        'bin_pyrodigal_threads': (
+            ['Params_b_sample', '08_bin_pyrodigal', 'threads'], 8, int,
+            '08_bin_pyrodigal: Threads.'),
+        'bin_pyrodigal_extra_args': (
+            ['Params_b_sample', '08_bin_pyrodigal', 'extra_args'], '', str,
+            '08_bin_pyrodigal: Extra arguments forwarded to pyrodigal for MAG gene prediction (e.g., "-m -n").'),
         'gene_depth_source': (
             ['Params_b_sample', '09_gene_depth', 'gene_depth_source'], 'contig', str,
             '09_gene_depth: Gene depth source: "orf" computes per-ORF depth from the mapping BAM '
-            'and ORF coordinates; "contig" inherits the parent contig depth.'
+            'and ORF coordinates, or by ORF-reference AEMB when --pmr-depth-source aemb; "contig" inherits the parent contig depth.'
             ),
         'orf_min_read_percent_identity': (
             ['Params_b_sample', '09_gene_depth', 'min_read_percent_identity'], 95, float,
@@ -5520,35 +6062,35 @@ PARAMS_HELP = {
         'contigs_depth_sample_threads': (
             ['Params_b_sample', '07_contigs_depth', 'threads'], 8, int,
             '07_contigs_depth: Threads.'),
-        'depth_method': (
+        'contigs_depth_method': (
             ['Params_b_sample', '07_contigs_depth', 'method'], 'trimmed_mean', str,
             '07_contigs_depth: CoverM contig depth method: trimmed_mean or mean.'),
-        'depth_min_read_percent_identity': (
+        'contigs_depth_min_read_percent_identity': (
             ['Params_b_sample', '07_contigs_depth', 'min_read_percent_identity'], 95, float,
             '\b\n07_contigs_depth: Exclude reads by overall percent identity [0-100] for contig depth estimation\n'
             'using CoverM --min-read-percent-identity, e.g. 95 for 95%.\n'
             'Reads with percent identity below this threshold are excluded from depth calculation.\n'
             'Higher values increase stringency, retaining only high-quality alignments.'),
-        'depth_min_read_aligned_length': (
+        'contigs_depth_min_read_aligned_length': (
             ['Params_b_sample', '07_contigs_depth', 'min_read_aligned_length'], 45, int,
             '\b\n07_contigs_depth: Minimum aligned bases for reads used in contig depth estimation using CoverM --min-read-aligned-length.\n'
             'Reads with fewer aligned bases are excluded; 0 disables this filter.'),
-        'depth_contig_end_exclusion': (
+        'contigs_depth_contig_end_exclusion': (
             ['Params_b_sample', '07_contigs_depth', 'contig_end_exclusion'], 75, int,
             '\b\n07_contigs_depth: Exclude bases at the ends of contig sequences for depth estimation using CoverM --contig-end-exclusion.\n'
             'Bases within this distance from either end of a contig are ignored when calculating depth,\n'
             'preventing edge effects from partial alignments.'),
-        'depth_min_contig_length': (
+        'contigs_depth_min_contig_length': (
             ['Params_b_sample', '07_contigs_depth', 'min_contig_length'], 300, int,
             '\b\n07_contigs_depth: Minimum contig length for depth estimation [bp], e.g. 300 for 300 bp.\n'
             'Contigs shorter than this threshold are excluded from depth calculation.'),
-        'contigs_prodigal_extra_args': (
+        'contigs_pyrodigal_extra_args': (
             ['Params_b_sample', '07_contigs_depth', 'extra_args'], '', str,
-            '07_contigs_depth: Extra arguments forwarded to prodigal for contig gene prediction (e.g., "-m -n").'),
+            '07_contigs_depth: Extra arguments forwarded to pyrodigal for contig gene prediction (e.g., "-m -n").'),
         'gene_depth_source': (
             ['Params_b_sample', '09_gene_depth', 'gene_depth_source'], 'contig', str,
             '09_gene_depth: Gene depth source: "orf" computes per-ORF depth from the mapping BAM '
-            'and ORF coordinates; "contig" inherits the parent contig depth.'
+            'and ORF coordinates, or by ORF-reference AEMB when --pmr-depth-source aemb; "contig" inherits the parent contig depth.'
             ),
         'orf_min_read_percent_identity': (
             ['Params_b_sample', '09_gene_depth', 'min_read_percent_identity'], 95, float,
@@ -5960,35 +6502,35 @@ PARAMS_HELP = {
         'contigs_depth_sample_threads': (
             ['Params_b_sample', '07_contigs_depth', 'threads'], 8, int,
             '07_contigs_depth: Threads.'),
-        'depth_method': (
+        'contigs_depth_method': (
             ['Params_b_sample', '07_contigs_depth', 'method'], 'trimmed_mean', str,
             '07_contigs_depth: CoverM contig depth method: trimmed_mean or mean.'),
-        'depth_min_read_percent_identity': (
+        'contigs_depth_min_read_percent_identity': (
             ['Params_b_sample', '07_contigs_depth', 'min_read_percent_identity'], 95, float,
             '\b\n07_contigs_depth: Exclude reads by overall percent identity [0-100] for contig depth estimation\n'
             'using CoverM --min-read-percent-identity, e.g. 95 for 95%.\n'
             'Reads with percent identity below this threshold are excluded from depth calculation.\n'
             'Higher values increase stringency, retaining only high-quality alignments.'),
-        'depth_min_read_aligned_length': (
+        'contigs_depth_min_read_aligned_length': (
             ['Params_b_sample', '07_contigs_depth', 'min_read_aligned_length'], 45, int,
             '\b\n07_contigs_depth: Minimum aligned bases for reads used in contig depth estimation using CoverM --min-read-aligned-length.\n'
             'Reads with fewer aligned bases are excluded; 0 disables this filter.'),
-        'depth_contig_end_exclusion': (
+        'contigs_depth_contig_end_exclusion': (
             ['Params_b_sample', '07_contigs_depth', 'contig_end_exclusion'], 75, int,
             '\b\n07_contigs_depth: Exclude bases at the ends of contig sequences for depth estimation using CoverM --contig-end-exclusion.\n'
             'Bases within this distance from either end of a contig are ignored when calculating depth,\n'
             'preventing edge effects from partial alignments.'),
-        'depth_min_contig_length': (
+        'contigs_depth_min_contig_length': (
             ['Params_b_sample', '07_contigs_depth', 'min_contig_length'], 300, int,
             '\b\n07_contigs_depth: Minimum contig length for depth estimation [bp], e.g. 300 for 300 bp.\n'
             'Contigs shorter than this threshold are excluded from depth calculation.'),
-        'contigs_prodigal_extra_args': (
+        'contigs_pyrodigal_extra_args': (
             ['Params_b_sample', '07_contigs_depth', 'extra_args'], '', str,
-            '07_contigs_depth: Extra arguments forwarded to prodigal for contig gene prediction (e.g., "-m -n").'),
+            '07_contigs_depth: Extra arguments forwarded to pyrodigal for contig gene prediction (e.g., "-m -n").'),
         'gene_depth_source': (
             ['Params_b_sample', '09_gene_depth', 'gene_depth_source'], 'contig', str,
             '09_gene_depth: Gene depth source: "orf" computes per-ORF depth from the mapping BAM '
-            'and ORF coordinates; "contig" inherits the parent contig depth.'
+            'and ORF coordinates, or by ORF-reference AEMB when --pmr-depth-source aemb; "contig" inherits the parent contig depth.'
             ),
         'orf_min_read_percent_identity': (
             ['Params_b_sample', '09_gene_depth', 'min_read_percent_identity'], 95, float,
@@ -6474,87 +7016,109 @@ PARAMS_HELP = {
         'mapping_extra_args': (
             ['Params_b_sample', '03_mapping', 'extra_args'], '', str,
             '03_mapping: Extra arguments forwarded to the active mapping aligner (minibwa map, bwa mem, bwa-mem2 mem, or strobealign --use-index), (e.g. "-B 8" for minibwa map).'),
-        'binning_metawrap_depth_threads': (
-            ['Params_b_sample', '05_metawrap_binning_depth', 'threads'], 8, int,
-            '05_metawrap_binning_depth: Threads.'),
-        'binning_min_read_percent_identity': (
-            ['Params_b_sample', '05_metawrap_binning_depth', 'min_read_percent_identity'], 97, float,
-            '05_metawrap_binning_depth: Exclude reads by overall percent identity [0-100] during the binning process, e.g. 97 for 97%.'),
-        'binning_contig_end_exclusion': (
-            ['Params_b_sample', '05_metawrap_binning_depth', 'contig_end_exclusion'], 75, int,
-            '05_metawrap_binning_depth: Exclude bases at the ends of contig sequences used for depth calculation and bining.'),
-        'binning_min_contig_length': (
-            ['Params_b_sample', '05_metawrap_binning_depth', 'min_contig_length'], 1500, int,
-            '05_metawrap_binning_depth: Minimum contig length for binning.'),
         'binning_tools': (
-            ['Params_b_sample', '05_metawrap_binning_depth', 'binning_tools'], 'metabat2,maxbin2,concoct', str,
-            '\b\n05_metawrap_binning_depth: Comma-separated list of binning tools, choose 2 or 3 from [metabat2,maxbin2,concoct].\n'
-            'At least 2 tools recommended for bin_refinement.'),
-        'binning_max_memory_gb': (
-            ['Params_b_sample', '05_metawrap_binning_depth', 'max_memory_gb'], 512, int,
-            '05_metawrap_binning_depth: Maximum memory (GB) for MetaWRAP binning.'),
-        'binning_metawrap_extra_args': (
-            ['Params_b_sample', '05_metawrap_binning_depth', 'extra_args'], '', str,
-            '05_metawrap_binning_depth: Extra arguments forwarded to metaWRAP binning (e.g., "-m 5").'),
-        'metawrap_refinement_max_memory_gb': (
-            ['Params_b_sample', '06_metawrap_bin_refinement', 'max_memory_gb'], 512, int,
-            '06_metawrap_bin_refinement: Maximum memory in GB for MetaWRAP bin_refinement.'),
-        'metawrap_refinement_extra_args': (
-            ['Params_b_sample', '06_metawrap_bin_refinement', 'extra_args'], '', str,
-            '06_metawrap_bin_refinement: Extra arguments forwarded to metaWRAP bin_refinement (e.g., "--remove-ambiguous").'),
+            ['Params_b_sample', '05_binning', 'tools'], DEFAULT_BINNING_TOOLS, str,
+            '\b\n05_binning: Comma-separated binning configuration IDs [s-metabat2,s-maxbin2,s-concoct,s-metabinner,s-comebin,s-semibin2,s-vamb,s-metadecoder,s-metacat,m-metabat2,m-maxbin2,m-concoct,m-metabinner,m-comebin,m-semibin2,m-vamb,m-metadecoder,m-metacat,c-semibin2,c-vamb]. Select any combination. \n'
+            'Prefix meanings: s- = single-sample binning; m- = multi-sample binning using coverage profiles generated by cross-mapping reads from each sample to every assembly in the same binning_group; c- = contig-concatenated multi-sample binning; any m-/c- selection requires a binning_group column in the input TSV.'),
+        'binning_depth_source': (
+            ['Params_b_sample', '05_binning_depth', 'source'], 'aemb', str,
+            '05_binning_depth: Depth source for m-/c- binning configurations [aemb/bam]; only affects m-/c- coverage generation. '
+            '[aemb] uses strobealign --aemb for faster, BAM-free coverage for m-metabat2,m-maxbin2,m-concoct,m-metabinner,m-semibin2,m-vamb,c-semibin2,c-vamb. '
+            '[bam] generates the required m-/c- BAMs with 03_mapping.method for m-comebin,m-metadecoder,m-metacat, m-semibin2/c-semibin2 groups with fewer than five samples, or when CoverM filtering consistency is required. '
+            's- always uses 03_mapping.method and its BAM. '
+            'For CONCOCT, bam uses samtools bedcov for fragment-level coverage; aemb retains contig-level assignment. '
+            'For s-only runs, bam is accepted and aemb is rejected. In mixed runs, aemb applies only to m-/c-. Startup logs list the actual source for each ID.'),
+        'binning_aemb_extra_args': (
+            ['Params_b_sample', '05_binning_depth', 'aemb_extra_args'], '-R 6', str,
+            '05_binning_depth: Extra arguments for strobealign --aemb (only effective with m-/c- binning configurations and --binning-depth-source aemb). '
+            'AEMB jobs use 05_binning_depth.threads (--binning-depth-threads).'),
+        'binning_depth_method': (
+            ['Params_b_sample', '05_binning_depth', 'method'], 'mean', str,
+            '05_binning_depth: CoverM depth statistic for BAM-backed depth [mean/trimmed_mean]; not used by AEMB.'),
+        'binning_depth_min_read_percent_identity': (
+            ['Params_b_sample', '05_binning_depth', 'min_read_percent_identity'], 97, float,
+            '05_binning_depth: Minimum overall read percent identity [0-100] for BAM-backed CoverM depth; AEMB ignores this filter. Default 97.'),
+        'binning_depth_min_read_aligned_length': (
+            ['Params_b_sample', '05_binning_depth', 'min_read_aligned_length'], 0, int,
+            '05_binning_depth: Minimum aligned bases for reads used in BAM-backed CoverM depth; 0 disables this filter. AEMB ignores it.'),
+        'binning_depth_contig_end_exclusion': (
+            ['Params_b_sample', '05_binning_depth', 'contig_end_exclusion'], 75, int,
+            '05_binning_depth: Bases excluded from each contig end for BAM-backed CoverM depth calculation; default 75. AEMB ignores it.'),
+        'binning_depth_min_contig_length': (
+            ['Params_b_sample', '05_binning_depth', 'min_contig_length'], 1500, int,
+            '05_binning_depth: Minimum contig length used for binning and its depth table with both AEMB and BAM; default 1500 bp.'),
+        'binning_depth_threads': (
+            ['Params_b_sample', '05_binning_depth', 'threads'], 8, int,
+            '05_binning_depth: Threads for CoverM and strobealign --aemb depth generation; BAM mapping itself uses 03_mapping.threads (--mapping-threads).'),
+        'binning_threads': (
+            ['Params_b_sample', '05_binning', 'threads'], 8, int,
+            '05_binning: Threads used by every selected binning configuration.'),
+        **_binning_extra_params(),
+        'bin_refinement_method': (
+            ['Params_b_sample', '06_bin_refinement', 'method'], 'binette', str,
+            '06_bin_refinement: Refinement engine [binette/metawrap]. Binette accepts any number of binning configurations and requires CheckM2; MetaWRAP accepts at most three and supports checkm2/checkm_checkm2.'),
+        'bin_refinement_binette_contamination_weight': (
+            ['Params_b_sample', '06_bin_refinement_binette', 'contamination_weight'], 5.0, float,
+            '06_bin_refinement_binette: Contamination weight for Binette candidate scoring: completeness - weight * contamination. Metalink default 5.0; Binette upstream default 2.0.'),
+        'bin_refinement_metawrap_max_memory_gb': (
+            ['Params_b_sample', '06_bin_refinement_metawrap', 'max_memory_gb'], 512, int,
+            '06_bin_refinement_metawrap: Maximum memory in GB for MetaWRAP bin_refinement.'),
+        'bin_refinement_metawrap_extra_args': (
+            ['Params_b_sample', '06_bin_refinement_metawrap', 'extra_args'], '', str,
+            '06_bin_refinement_metawrap: Extra arguments forwarded to metaWRAP bin_refinement (e.g., "--remove-ambiguous").'),
         'bin_quality_method': (
             ['Params_b_sample', '06_bin_checkm', 'quality_method'], 'checkm2', str,
-            '06_bin_checkm: MAG quality assessment method, one of [checkm2/checkm_checkm2].'),
+            '06_bin_checkm: MAG quality method [checkm2/checkm_checkm2]. checkm2 = CheckM2 only; checkm_checkm2 = run both, with CheckM guiding MetaWRAP refinement and dRep and CheckM2 providing additional information.'),
         'bin_checkm_threads': (
             ['Params_b_sample', '06_bin_checkm', 'threads'], 8, int,
-            '06_bin_checkm or 06_bin_checkm2, and 06_metawrap_bin_refinement: Shared threads.'),
+            '06_bin_checkm or 06_bin_checkm2, and 06_bin_refinement_metawrap: Shared threads.'),
         'bin_min_completeness': (
             ['Params_b_sample', '06_bin_checkm', 'min_completeness'], 50, float,
-            '06_bin_checkm or 06_bin_checkm2, and 06_metawrap_bin_refinement: Minimum completeness (%) bin filtering, e.g. 50 for 50%.'),
+            '06_bin_checkm or 06_bin_checkm2, and 06_bin_refinement_metawrap: Minimum completeness (%) bin filtering, e.g. 50 for 50%.'),
         'bin_max_contamination': (
             ['Params_b_sample', '06_bin_checkm', 'max_contamination'], 10, float,
-            '06_bin_checkm or 06_bin_checkm2, and 06_metawrap_bin_refinement: Maximum contamination (%) bin filtering, e.g. 10 for 10%.'),
+            '06_bin_checkm or 06_bin_checkm2, and 06_bin_refinement_metawrap: Maximum contamination (%) bin filtering, e.g. 10 for 10%.'),
         'bin_min_quality_score': (
-            ['Params_b_sample', '06_bin_checkm', 'min_quality_score'], 50, float,
-            '06_bin_checkm or 06_bin_checkm2: Minimum quality score for bin filtering (GTDB-like), QS = completeness - 5*contamination, e.g. 50 for QS>=50.'),
+            ['Params_b_sample', '06_bin_checkm', 'min_quality_score'], 0, float,
+            '06_bin_checkm or 06_bin_checkm2: Minimum quality score for bin filtering (default: 0, no QS filtering; set 50 for QS>=50), QS = completeness - 5*contamination.'),
         'contigs_depth_sample_threads': (
             ['Params_b_sample', '07_contigs_depth', 'threads'], 8, int,
             '07_contigs_depth: Threads.'),
-        'depth_method': (
+        'contigs_depth_method': (
             ['Params_b_sample', '07_contigs_depth', 'method'], 'trimmed_mean', str,
             '07_contigs_depth: CoverM contig depth method: trimmed_mean or mean.'),
-        'depth_min_read_percent_identity': (
+        'contigs_depth_min_read_percent_identity': (
             ['Params_b_sample', '07_contigs_depth', 'min_read_percent_identity'], 95, float,
             '\b\n07_contigs_depth: Exclude reads by overall percent identity [0-100] for contig depth estimation\n'
             'using CoverM --min-read-percent-identity, e.g. 95 for 95%.\n'
             'Reads with percent identity below this threshold are excluded from depth calculation.\n'
             'Higher values increase stringency, retaining only high-quality alignments.'),
-        'depth_min_read_aligned_length': (
+        'contigs_depth_min_read_aligned_length': (
             ['Params_b_sample', '07_contigs_depth', 'min_read_aligned_length'], 45, int,
             '\b\n07_contigs_depth: Minimum aligned bases for reads used in contig depth estimation using CoverM --min-read-aligned-length.\n'
             'Reads with fewer aligned bases are excluded; 0 disables this filter.'),
-        'depth_contig_end_exclusion': (
+        'contigs_depth_contig_end_exclusion': (
             ['Params_b_sample', '07_contigs_depth', 'contig_end_exclusion'], 75, int,
             '\b\n07_contigs_depth: Exclude bases at the ends of contig sequences for depth estimation using CoverM --contig-end-exclusion.\n'
             'Bases within this distance from either end of a contig are ignored when calculating depth,\n'
             'preventing edge effects from partial alignments.'),
-        'depth_min_contig_length': (
+        'contigs_depth_min_contig_length': (
             ['Params_b_sample', '07_contigs_depth', 'min_contig_length'], 300, int,
             '\b\n07_contigs_depth: Minimum contig length for depth estimation [bp], e.g. 300 for 300 bp.\n'
             'Contigs shorter than this threshold are excluded from depth calculation.'),
-        'contigs_prodigal_extra_args': (
+        'contigs_pyrodigal_extra_args': (
             ['Params_b_sample', '07_contigs_depth', 'extra_args'], '', str,
-            '07_contigs_depth: Extra arguments forwarded to prodigal for contig gene prediction (e.g., "-m -n").'),
-        'bin_prodigal_threads': (
-            ['Params_b_sample', '08_bin_prodigal', 'threads'], 8, int,
-            '08_bin_prodigal: Threads.'),
-        'bin_prodigal_extra_args': (
-            ['Params_b_sample', '08_bin_prodigal', 'extra_args'], '', str,
-            '08_bin_prodigal: Extra arguments forwarded to prodigal for MAG gene prediction (e.g., "-m -n").'),
+            '07_contigs_depth: Extra arguments forwarded to pyrodigal for contig gene prediction (e.g., "-m -n").'),
+        'bin_pyrodigal_threads': (
+            ['Params_b_sample', '08_bin_pyrodigal', 'threads'], 8, int,
+            '08_bin_pyrodigal: Threads.'),
+        'bin_pyrodigal_extra_args': (
+            ['Params_b_sample', '08_bin_pyrodigal', 'extra_args'], '', str,
+            '08_bin_pyrodigal: Extra arguments forwarded to pyrodigal for MAG gene prediction (e.g., "-m -n").'),
         'gene_depth_source': (
             ['Params_b_sample', '09_gene_depth', 'gene_depth_source'], 'contig', str,
             '09_gene_depth: Gene depth source: "orf" computes per-ORF depth from the mapping BAM '
-            'and ORF coordinates; "contig" inherits the parent contig depth.'
+            'and ORF coordinates, or by ORF-reference AEMB when --pmr-depth-source aemb; "contig" inherits the parent contig depth.'
             ),
         'orf_min_read_percent_identity': (
             ['Params_b_sample', '09_gene_depth', 'min_read_percent_identity'], 95, float,
@@ -7091,87 +7655,109 @@ PARAMS_HELP = {
         'mapping_extra_args': (
             ['Params_b_sample', '03_mapping', 'extra_args'], '', str,
             '03_mapping: Extra arguments forwarded to the active mapping aligner (minibwa map, bwa mem, bwa-mem2 mem, or strobealign --use-index), (e.g. "-B 8" for minibwa map).'),
-        'binning_metawrap_depth_threads': (
-            ['Params_b_sample', '05_metawrap_binning_depth', 'threads'], 8, int,
-            '05_metawrap_binning_depth: Threads.'),
-        'binning_min_read_percent_identity': (
-            ['Params_b_sample', '05_metawrap_binning_depth', 'min_read_percent_identity'], 97, float,
-            '05_metawrap_binning_depth: Exclude reads by overall percent identity [0-100] during the binning process, e.g. 97 for 97%.'),
-        'binning_contig_end_exclusion': (
-            ['Params_b_sample', '05_metawrap_binning_depth', 'contig_end_exclusion'], 75, int,
-            '05_metawrap_binning_depth: Exclude bases at the ends of contig sequences used for depth calculation and bining.'),
-        'binning_min_contig_length': (
-            ['Params_b_sample', '05_metawrap_binning_depth', 'min_contig_length'], 1500, int,
-            '05_metawrap_binning_depth: Minimum contig length for binning.'),
         'binning_tools': (
-            ['Params_b_sample', '05_metawrap_binning_depth', 'binning_tools'], 'metabat2,maxbin2,concoct', str,
-            '\b\n05_metawrap_binning_depth: Comma-separated list of binning tools, choose 2 or 3 from [metabat2,maxbin2,concoct].\n'
-            'At least 2 tools recommended for bin_refinement.'),
-        'binning_max_memory_gb': (
-            ['Params_b_sample', '05_metawrap_binning_depth', 'max_memory_gb'], 512, int,
-            '05_metawrap_binning_depth: Maximum memory (GB) for MetaWRAP binning.'),
-        'binning_metawrap_extra_args': (
-            ['Params_b_sample', '05_metawrap_binning_depth', 'extra_args'], '', str,
-            '05_metawrap_binning_depth: Extra arguments forwarded to metaWRAP binning (e.g., "-m 5").'),
-        'metawrap_refinement_max_memory_gb': (
-            ['Params_b_sample', '06_metawrap_bin_refinement', 'max_memory_gb'], 512, int,
-            '06_metawrap_bin_refinement: Maximum memory in GB for MetaWRAP bin_refinement.'),
-        'metawrap_refinement_extra_args': (
-            ['Params_b_sample', '06_metawrap_bin_refinement', 'extra_args'], '', str,
-            '06_metawrap_bin_refinement: Extra arguments forwarded to metaWRAP bin_refinement (e.g., "--remove-ambiguous").'),
+            ['Params_b_sample', '05_binning', 'tools'], DEFAULT_BINNING_TOOLS, str,
+            '\b\n05_binning: Comma-separated binning configuration IDs [s-metabat2,s-maxbin2,s-concoct,s-metabinner,s-comebin,s-semibin2,s-vamb,s-metadecoder,s-metacat,m-metabat2,m-maxbin2,m-concoct,m-metabinner,m-comebin,m-semibin2,m-vamb,m-metadecoder,m-metacat,c-semibin2,c-vamb]. Select any combination. \n'
+            'Prefix meanings: s- = single-sample binning; m- = multi-sample binning using coverage profiles generated by cross-mapping reads from each sample to every assembly in the same binning_group; c- = contig-concatenated multi-sample binning; any m-/c- selection requires a binning_group column in the input TSV.'),
+        'binning_depth_source': (
+            ['Params_b_sample', '05_binning_depth', 'source'], 'aemb', str,
+            '05_binning_depth: Depth source for m-/c- binning configurations [aemb/bam]; only affects m-/c- coverage generation. '
+            '[aemb] uses strobealign --aemb for faster, BAM-free coverage for m-metabat2,m-maxbin2,m-concoct,m-metabinner,m-semibin2,m-vamb,c-semibin2,c-vamb. '
+            '[bam] generates the required m-/c- BAMs with 03_mapping.method for m-comebin,m-metadecoder,m-metacat, m-semibin2/c-semibin2 groups with fewer than five samples, or when CoverM filtering consistency is required. '
+            's- always uses 03_mapping.method and its BAM. '
+            'For CONCOCT, bam uses samtools bedcov for fragment-level coverage; aemb retains contig-level assignment. '
+            'For s-only runs, bam is accepted and aemb is rejected. In mixed runs, aemb applies only to m-/c-. Startup logs list the actual source for each ID.'),
+        'binning_aemb_extra_args': (
+            ['Params_b_sample', '05_binning_depth', 'aemb_extra_args'], '-R 6', str,
+            '05_binning_depth: Extra arguments for strobealign --aemb (only effective with m-/c- binning configurations and --binning-depth-source aemb). '
+            'AEMB jobs use 05_binning_depth.threads (--binning-depth-threads).'),
+        'binning_depth_method': (
+            ['Params_b_sample', '05_binning_depth', 'method'], 'mean', str,
+            '05_binning_depth: CoverM depth statistic for BAM-backed depth [mean/trimmed_mean]; not used by AEMB.'),
+        'binning_depth_min_read_percent_identity': (
+            ['Params_b_sample', '05_binning_depth', 'min_read_percent_identity'], 97, float,
+            '05_binning_depth: Minimum overall read percent identity [0-100] for BAM-backed CoverM depth; AEMB ignores this filter. Default 97.'),
+        'binning_depth_min_read_aligned_length': (
+            ['Params_b_sample', '05_binning_depth', 'min_read_aligned_length'], 0, int,
+            '05_binning_depth: Minimum aligned bases for reads used in BAM-backed CoverM depth; 0 disables this filter. AEMB ignores it.'),
+        'binning_depth_contig_end_exclusion': (
+            ['Params_b_sample', '05_binning_depth', 'contig_end_exclusion'], 75, int,
+            '05_binning_depth: Bases excluded from each contig end for BAM-backed CoverM depth calculation; default 75. AEMB ignores it.'),
+        'binning_depth_min_contig_length': (
+            ['Params_b_sample', '05_binning_depth', 'min_contig_length'], 1500, int,
+            '05_binning_depth: Minimum contig length used for binning and its depth table with both AEMB and BAM; default 1500 bp.'),
+        'binning_depth_threads': (
+            ['Params_b_sample', '05_binning_depth', 'threads'], 8, int,
+            '05_binning_depth: Threads for CoverM and strobealign --aemb depth generation; BAM mapping itself uses 03_mapping.threads (--mapping-threads).'),
+        'binning_threads': (
+            ['Params_b_sample', '05_binning', 'threads'], 8, int,
+            '05_binning: Threads used by every selected binning configuration.'),
+        **_binning_extra_params(),
+        'bin_refinement_method': (
+            ['Params_b_sample', '06_bin_refinement', 'method'], 'binette', str,
+            '06_bin_refinement: Refinement engine [binette/metawrap]. Binette accepts any number of binning configurations and requires CheckM2; MetaWRAP accepts at most three and supports checkm2/checkm_checkm2.'),
+        'bin_refinement_binette_contamination_weight': (
+            ['Params_b_sample', '06_bin_refinement_binette', 'contamination_weight'], 5.0, float,
+            '06_bin_refinement_binette: Contamination weight for Binette candidate scoring: completeness - weight * contamination. Metalink default 5.0; Binette upstream default 2.0.'),
+        'bin_refinement_metawrap_max_memory_gb': (
+            ['Params_b_sample', '06_bin_refinement_metawrap', 'max_memory_gb'], 512, int,
+            '06_bin_refinement_metawrap: Maximum memory in GB for MetaWRAP bin_refinement.'),
+        'bin_refinement_metawrap_extra_args': (
+            ['Params_b_sample', '06_bin_refinement_metawrap', 'extra_args'], '', str,
+            '06_bin_refinement_metawrap: Extra arguments forwarded to metaWRAP bin_refinement (e.g., "--remove-ambiguous").'),
         'bin_quality_method': (
             ['Params_b_sample', '06_bin_checkm', 'quality_method'], 'checkm2', str,
-            '06_bin_checkm: MAG quality assessment method, one of [checkm2/checkm_checkm2].'),
+            '06_bin_checkm: MAG quality method [checkm2/checkm_checkm2]. checkm2 = CheckM2 only; checkm_checkm2 = run both, with CheckM guiding MetaWRAP refinement and dRep and CheckM2 providing additional information.'),
         'bin_checkm_threads': (
             ['Params_b_sample', '06_bin_checkm', 'threads'], 8, int,
-            '06_bin_checkm or 06_bin_checkm2, and 06_metawrap_bin_refinement: Shared threads.'),
+            '06_bin_checkm or 06_bin_checkm2, and 06_bin_refinement_metawrap: Shared threads.'),
         'bin_min_completeness': (
             ['Params_b_sample', '06_bin_checkm', 'min_completeness'], 50, float,
-            '06_bin_checkm or 06_bin_checkm2, and 06_metawrap_bin_refinement: Minimum completeness (%) bin filtering, e.g. 50 for 50%.'),
+            '06_bin_checkm or 06_bin_checkm2, and 06_bin_refinement_metawrap: Minimum completeness (%) bin filtering, e.g. 50 for 50%.'),
         'bin_max_contamination': (
             ['Params_b_sample', '06_bin_checkm', 'max_contamination'], 10, float,
-            '06_bin_checkm or 06_bin_checkm2, and 06_metawrap_bin_refinement: Maximum contamination (%) bin filtering, e.g. 10 for 10%.'),
+            '06_bin_checkm or 06_bin_checkm2, and 06_bin_refinement_metawrap: Maximum contamination (%) bin filtering, e.g. 10 for 10%.'),
         'bin_min_quality_score': (
-            ['Params_b_sample', '06_bin_checkm', 'min_quality_score'], 50, float,
-            '06_bin_checkm or 06_bin_checkm2: Minimum quality score for bin filtering (GTDB-like), QS = completeness - 5*contamination, e.g. 50 for QS>=50.'),
+            ['Params_b_sample', '06_bin_checkm', 'min_quality_score'], 0, float,
+            '06_bin_checkm or 06_bin_checkm2: Minimum quality score for bin filtering (default: 0, no QS filtering; set 50 for QS>=50), QS = completeness - 5*contamination.'),
         'contigs_depth_sample_threads': (
             ['Params_b_sample', '07_contigs_depth', 'threads'], 8, int,
             '07_contigs_depth: Threads.'),
-        'depth_method': (
+        'contigs_depth_method': (
             ['Params_b_sample', '07_contigs_depth', 'method'], 'trimmed_mean', str,
             '07_contigs_depth: CoverM contig depth method: trimmed_mean or mean.'),
-        'depth_min_read_percent_identity': (
+        'contigs_depth_min_read_percent_identity': (
             ['Params_b_sample', '07_contigs_depth', 'min_read_percent_identity'], 95, float,
             '\b\n07_contigs_depth: Exclude reads by overall percent identity [0-100] for contig depth estimation\n'
             'using CoverM --min-read-percent-identity, e.g. 95 for 95%.\n'
             'Reads with percent identity below this threshold are excluded from depth calculation.\n'
             'Higher values increase stringency, retaining only high-quality alignments.'),
-        'depth_min_read_aligned_length': (
+        'contigs_depth_min_read_aligned_length': (
             ['Params_b_sample', '07_contigs_depth', 'min_read_aligned_length'], 45, int,
             '\b\n07_contigs_depth: Minimum aligned bases for reads used in contig depth estimation using CoverM --min-read-aligned-length.\n'
             'Reads with fewer aligned bases are excluded; 0 disables this filter.'),
-        'depth_contig_end_exclusion': (
+        'contigs_depth_contig_end_exclusion': (
             ['Params_b_sample', '07_contigs_depth', 'contig_end_exclusion'], 75, int,
             '\b\n07_contigs_depth: Exclude bases at the ends of contig sequences for depth estimation using CoverM --contig-end-exclusion.\n'
             'Bases within this distance from either end of a contig are ignored when calculating depth,\n'
             'preventing edge effects from partial alignments.'),
-        'depth_min_contig_length': (
+        'contigs_depth_min_contig_length': (
             ['Params_b_sample', '07_contigs_depth', 'min_contig_length'], 300, int,
             '\b\n07_contigs_depth: Minimum contig length for depth estimation [bp], e.g. 300 for 300 bp.\n'
             'Contigs shorter than this threshold are excluded from depth calculation.'),
-        'contigs_prodigal_extra_args': (
+        'contigs_pyrodigal_extra_args': (
             ['Params_b_sample', '07_contigs_depth', 'extra_args'], '', str,
-            '07_contigs_depth: Extra arguments forwarded to prodigal for contig gene prediction (e.g., "-m -n").'),
-        'bin_prodigal_threads': (
-            ['Params_b_sample', '08_bin_prodigal', 'threads'], 8, int,
-            '08_bin_prodigal: Threads.'),
-        'bin_prodigal_extra_args': (
-            ['Params_b_sample', '08_bin_prodigal', 'extra_args'], '', str,
-            '08_bin_prodigal: Extra arguments forwarded to prodigal for MAG gene prediction (e.g., "-m -n").'),
+            '07_contigs_depth: Extra arguments forwarded to pyrodigal for contig gene prediction (e.g., "-m -n").'),
+        'bin_pyrodigal_threads': (
+            ['Params_b_sample', '08_bin_pyrodigal', 'threads'], 8, int,
+            '08_bin_pyrodigal: Threads.'),
+        'bin_pyrodigal_extra_args': (
+            ['Params_b_sample', '08_bin_pyrodigal', 'extra_args'], '', str,
+            '08_bin_pyrodigal: Extra arguments forwarded to pyrodigal for MAG gene prediction (e.g., "-m -n").'),
         'gene_depth_source': (
             ['Params_b_sample', '09_gene_depth', 'gene_depth_source'], 'contig', str,
             '09_gene_depth: Gene depth source: "orf" computes per-ORF depth from the mapping BAM '
-            'and ORF coordinates; "contig" inherits the parent contig depth.'
+            'and ORF coordinates, or by ORF-reference AEMB when --pmr-depth-source aemb; "contig" inherits the parent contig depth.'
             ),
         'orf_min_read_percent_identity': (
             ['Params_b_sample', '09_gene_depth', 'min_read_percent_identity'], 95, float,
@@ -7662,11 +8248,33 @@ def _build_snakemake_cmd(config, jobs, verbose, silent, dryrun,
         args=' '.join(shlex.quote(a) for a in snakemake_args)
     )
 
+def _log_binning_depth_sources(config):
+    tools = _binning_list(_get_nested(
+        config, ['Params_b_sample', '05_binning', 'tools'], []))
+    if not tools or _infer_skip_level(config) >= 3:
+        return
+    depth_source = _get_nested(
+        config, ['Params_b_sample', '05_binning_depth', 'source'], 'aemb')
+    mapping_method = _get_nested(
+        config, ['Params_b_sample', '03_mapping', 'method'], 'minibwa')
+    logging.info('Binning depth sources:')
+    for option in tools:
+        if option.startswith('s-'):
+            detail = 'bam (base 03_mapping.method={})'.format(mapping_method)
+        elif depth_source == 'aemb':
+            detail = 'aemb (strobealign --aemb)'
+        else:
+            detail = 'bam (03_mapping.method={})'.format(mapping_method)
+        logging.info('  %s: %s', option, detail)
+
+
 def exec_workflow(mode, input_tsv, working_dir, jobs,
                   verbose, silent, dryrun,
                   db_dir, project_name, snakemake_args,
                   cli_provided=None, **kwargs):
 
+    if db_dir is not None:
+        _validate_dbdir(db_dir)
     working_dir = os.path.abspath(working_dir)
     input_tsv = os.path.abspath(input_tsv)
     os.makedirs(working_dir, exist_ok=True)
@@ -7693,6 +8301,7 @@ def exec_workflow(mode, input_tsv, working_dir, jobs,
     cmd = _build_snakemake_cmd(config, jobs, verbose, silent,
                               dryrun, snakemake_args)
     if not silent:
+        _log_binning_depth_sources(config)
         logging.info('Executing: %s' % cmd)
     _t0 = time.time()
     subprocess.run(cmd, shell=True, check=True)
@@ -7712,6 +8321,21 @@ def exec_workflow_with_existing_config(mode, config_f, jobs, verbose, silent,
         raise ValueError(
             f"Config mode '{config.get('mode')}' != CLI mode '{mode}'"
         )
+    _validate_config_dbdir(config)
+
+    assembly_method_key = ['Params_b_sample', '02_assembly', 'method']
+    skip_level = _infer_skip_level(config)
+    config['skip_level'] = skip_level
+    overridden = False
+    if 'assembly_method' in PARAMS_HELP[mode] and skip_level < 2 \
+            and _get_nested(config, assembly_method_key) is None:
+        default_method = _default_assembly_method(config.get('read_type'))
+        set_nested(config, assembly_method_key, default_method)
+        overridden = True
+        if not silent:
+            logging.info(
+                "Setting config %s to %r (automatic default from read_type=%s)",
+                ' -> '.join(assembly_method_key), default_method, config.get('read_type'))
 
     # CLI mode-specific parameters override config values when explicitly provided
     _mags = None
@@ -7724,19 +8348,8 @@ def exec_workflow_with_existing_config(mode, config_f, jobs, verbose, silent,
             raise ValueError(
                 "--mags must be one of {}, got: {}".format(list(_PMR_MAGS_VALUES), _mags)
             )
-        # The config must carry the sections of the resolved --mags chain;
-        # otherwise it came from an older version or a different --mags value
-        # and rules would fail later with opaque KeyErrors.
-        _required = MODE_SPECIFIC.get('pmr_{}'.format(_mags), [])
-        _missing = [s for s in _required if s not in config]
-        if _missing:
-            raise ValueError(
-                "Config {} lacks section(s) {} required for --mags {}; it was likely "
-                "generated by an older Metalink version or a different --mags value. "
-                "Please regenerate it (metalink pmr --mags {} --generate-config ...)."
-                .format(config_f, _missing, _mags, _mags)
-            )
-    overridden = False
+    if _fill_missing_config_values(config, _load_mode_config_defaults(mode, _mags)):
+        overridden = True
     for opt_name, (yaml_path, default, typ, help_txt) in PARAMS_HELP[mode].items():
         user_val = kwargs.get(opt_name)
         if user_val is None:
@@ -7775,8 +8388,9 @@ def exec_workflow_with_existing_config(mode, config_f, jobs, verbose, silent,
             logging.info(f"Setting config name_project to {config['name_project']!r} (from CLI --project-name)")
     _ki = config.get('keep_intermediate')
     config['keep_intermediate'] = dict(_ki) if isinstance(_ki, dict) else \
-        {'bam': True, 'drep_data': False, 'vs2_iter0': False, 'assembly': False}
+        {'bam': True, 'multi_bam': False, 'drep_data': False, 'vs2_iter0': False, 'assembly': False}
     for _flag, _cat in (('delete_bam', 'bam'),
+                        ('keep_multi_bam', 'multi_bam'),
                         ('keep_drep_data', 'drep_data'),
                         ('keep_vs2_iter0', 'vs2_iter0'),
                         ('keep_assembly_intermediate', 'assembly')):
@@ -7792,8 +8406,20 @@ def exec_workflow_with_existing_config(mode, config_f, jobs, verbose, silent,
         if not silent:
             logging.info(f"Setting config kraken2_taxonomy_jobs to {int(_ktj)!r} (from CLI --kraken2-taxonomy-jobs)")
 
+    if mode == 'pmr':
+        _required = MODE_SPECIFIC.get('pmr_{}'.format(_mags), [])
+        _missing = [section for section in _required if section not in config]
+        if _missing:
+            raise ValueError(
+                "Config {} lacks section(s) {} required for --mags {}; it was likely "
+                "generated by an older Metalink version or a different --mags value. "
+                "Please regenerate it (metalink pmr --mags {} --generate-config ...)."
+                .format(config_f, _missing, _mags, _mags)
+            )
+
     # Enforce parameter compatibility after applying CLI overrides.
     _validate_bin_quality_method(config)
+    _validate_binning_config(config)
     if mode == 'pmr':
         if _migrate_pmr_quality_gate(config, _mags):
             overridden = True
@@ -7807,11 +8433,19 @@ def exec_workflow_with_existing_config(mode, config_f, jobs, verbose, silent,
     # skip_level in the config file takes effect.
     skip_level = _infer_skip_level(config)
     if skip_level not in WORKFLOW_MAP:
-        raise ValueError(f"skip_level in config must be one of [0/1/2/3], got: {skip_level}")
+        raise ValueError(f"--skip-level must be one of [0/1/2/3], got: {skip_level}")
     config['skip_level'] = skip_level
+    _validate_branch_options(config, mode, kwargs, mags=_mags)
+    _prune_branch_config(config, mode, mags=_mags)
+    _validate_branch_options(config, mode, kwargs, mags=_mags, from_config=True)
     _rules_dir = _rules_dir_for(config.get('read_type'))
     _workflow_includes = ["{}/{}".format(_rules_dir, f) for f in _workflow_smk_files(mode, skip_level, _mags)]
+    if skip_level < 3 and _binning_needs_groups(config):
+        binning_index = _workflow_includes.index("{}/b-binning.smk".format(_rules_dir))
+        _workflow_includes.insert(binning_index + 1, 'rules/b-multi_binning.smk')
     _common_includes = ["{}/init.smk".format(_rules_dir)]
+    if mode == 'pmr':
+        _common_includes.append('rules/pmr_aemb.smk')
     if (config.get('workflow_includes') != _workflow_includes
             or config.get('workflow_common_includes') != _common_includes):
         config['workflow_includes'] = _workflow_includes
@@ -7840,6 +8474,7 @@ def exec_workflow_with_existing_config(mode, config_f, jobs, verbose, silent,
     cmd = _build_snakemake_cmd(config, jobs, verbose, silent,
                               dryrun, snakemake_args)
     if not silent:
+        _log_binning_depth_sources(config)
         logging.info('Executing: %s' % cmd)
     _t0 = time.time()
     subprocess.run(cmd, shell=True, check=True)
@@ -7853,6 +8488,8 @@ def exec_workflow_with_existing_config(mode, config_f, jobs, verbose, silent,
 def exec_workflow_generate_config_only(mode, input_tsv, jobs, working_dir,
                                        db_dir, project_name=None,
                                        cli_provided=None, **kwargs):
+    if db_dir is not None:
+        _validate_dbdir(db_dir)
     config_dir = os.path.join(os.path.abspath(working_dir), 'config')
     os.makedirs(config_dir, exist_ok=True)
     config_f = os.path.join(config_dir, _generated_config_name(mode, kwargs))
@@ -7895,6 +8532,13 @@ def add_mode_options(mode):
                         default=None,
                         help=f'{help_txt} Using one of [orf/contig] (default: "orf" for paired-rna/single-rna and "contig" for other read types)'
                     )(f)
+                elif opt_name == 'assembly_method':
+                    f = click.option(
+                        '--assembly-method',
+                        type=typ,
+                        default=None,
+                        help=f'{help_txt} Default: selected by --read-type (spades for RNA, metaflye for long reads, megahit for DNA short reads)'
+                    )(f)
                 elif typ == bool:
                     f = click.option(
                         f'--{opt_name.replace("_", "-")}',
@@ -7928,7 +8572,7 @@ common_options = [
                 'Mutually exclusive with -c/--configfile; edit read_type in the config file instead.'
                  ),
     click.option('--skip-level',
-                 type=click.IntRange(0, 3), default=0, help=
+                 type=int, default=0, help=
                  '\b\nSkip level for input data preparation, using one of [0/1/2/3].\n'
                  '   0: Run full pipeline including trim, assembly, binning, and other processes (default).\n'
                  '   1: Clean reads provided; skip trim, start from assembly.\n'
@@ -7948,6 +8592,7 @@ common_options = [
                 '   read_1, read_2: FASTQ (*.gz) files. When read type is single, use read_s.\n'
                 '   contig_file:   contigs FASTA (*.fa) file.\n'
                 '   mMAG_dir:      mMAGs FASTA (*.fa) files.\n'
+                '   binning_group: Optional group label; required whenever any m-/c- binning configuration is selected in Params_b_sample.05_binning.tools.\n'
                 'Constraints:\n'
                 '   Each mMAG file must end with .fa suffix.\n'
                 '   Internal sequence headers of mMAGs must be original contig IDs exactly matching those in contig_file (not required in pmr mode, where mMAG abundance is computed by mapping reads directly to the project-level mMAG reference; but contig IDs must still be unique across the genomes within one mMAG_dir, since the genomes are concatenated into a single mapping reference).\n'
@@ -7980,8 +8625,8 @@ common_options = [
                  help=
                  '\b\nUse an existing config.yaml instead of auto-generating one from the built-in template.\n'
                  'Config-source options (--read-type, --skip-level, -i, -d, -w) cannot be used together with -c; edit them directly in the existing config file.\n'
-                 'Other options (e.g., --project-name, --run-project, --taxonomy-rank, --kraken2-taxonomy-jobs,\n'
-                 'and --trim-sample-threads) override the corresponding config values for that run.'
+                 'Compatible mode-specific options (e.g., --project-name, --run-project, --taxonomy-rank,\n'
+                 '--kraken2-taxonomy-jobs, --trim-sample-threads) override the corresponding config values for that run.'
                  ),
     click.option('-g', '--generate-config', is_flag=True,
                  help=
@@ -8015,6 +8660,10 @@ common_options = [
     click.option('--delete-bam', is_flag=True,
                 help='Delete mapping BAMs (b/v-sample/v-project) after last use '
                     '(flag only; default: kept; config key keep_intermediate.bam).',
+                default=False),
+    click.option('--keep-multi-bam', is_flag=True,
+                help='Keep cross-mapping BAMs used by m-/c- binning configurations after last use '
+                    '(flag only; default: deleted; config key keep_intermediate.multi_bam).',
                 default=False),
     click.option('--keep-drep-data', is_flag=True,
                 help='Keep dRep data/ working dirs '
@@ -8059,15 +8708,21 @@ common_options = [
     click.argument('snakemake_args', nargs=-1, type=click.UNPROCESSED)
 ]
 
-def _validate_passthrough_args(mode, snakemake_args):
-    """Reject Metalink-looking options that were silently swallowed into
-    snakemake_args (ignore_unknown_options=True passes them through).
+@lru_cache(maxsize=1)
+def _snakemake_native_options():
+    try:
+        result = subprocess.run(
+            ['snakemake', '--help'], capture_output=True, text=True, check=True)
+    except (OSError, subprocess.CalledProcessError):
+        return set()
+    return set(re.findall(r'(?<![A-Za-z0-9_])(--[A-Za-z][A-Za-z0-9_-]*)', result.stdout))
 
-    Catches three mistake classes:
-      1. single-dash long options: -merge-output-detail (meant: --merge-output-detail)
-      2. valid Metalink options used with the wrong mode (silently ignored)
-      3. close misspellings of Metalink long options (--merge-output-detai)
-    Genuine Snakemake options (e.g. --ri, -k, --rerun-incomplete) pass through.
+
+def _validate_passthrough_args(mode, snakemake_args):
+    """Validate unknown options collected in snakemake_args.
+
+    Accept registered Metalink options for the active mode and native
+    Snakemake options; reject everything else before workflow execution.
     """
     import difflib
     # option name in dash form -> set of modes that accept it
@@ -8089,9 +8744,11 @@ def _validate_passthrough_args(mode, snakemake_args):
     # click's short-option clustering before they reach snakemake_args, so they
     # must be detected on the raw command line. A single leading dash followed
     # by letters containing another dash can never be a valid short-option
-    # cluster (-pn), so this is unambiguous.
+    # cluster (-pn), so this is unambiguous. Quoted values containing
+    # whitespace are values, not command-line options.
     for tok in sys.argv[2:]:
         if (tok.startswith('-') and not tok.startswith('--')
+                and not any(char.isspace() for char in tok)
                 and len(tok) > 2 and tok[1].isalpha() and '-' in tok[1:]):
             name = tok[1:].split('=', 1)[0]
             hint = (" Did you mean '--{}'?".format(name)
@@ -8106,17 +8763,22 @@ def _validate_passthrough_args(mode, snakemake_args):
         name = tok.lstrip('-').split('=', 1)[0]
         if not name or not name[0].isalpha():
             continue
-        if name in opt_to_modes and mode not in opt_to_modes[name] \
-                and '*' not in opt_to_modes[name]:
-            raise click.BadParameter(
-                "'{}' is not a Metalink option for mode '{}' (valid for: {}); "
-                "it was NOT applied.".format(tok, mode,
-                                             ', '.join(sorted(opt_to_modes[name]))))
-        if name not in opt_to_modes:
-            close = difflib.get_close_matches(name, opt_to_modes, n=1, cutoff=0.85)
-            if close:
+        if name in opt_to_modes:
+            if mode not in opt_to_modes[name] and '*' not in opt_to_modes[name]:
                 raise click.BadParameter(
-                    "unknown option '{}'. Did you mean '--{}'?".format(tok, close[0]))
+                    "'{}' is not a Metalink option for mode '{}' (valid for: {}); "
+                    "it was NOT applied.".format(tok, mode,
+                                                 ', '.join(sorted(opt_to_modes[name]))))
+            continue
+        if ('--' + name) in _snakemake_native_options():
+            continue
+        close = difflib.get_close_matches(name, opt_to_modes, n=1, cutoff=0.85)
+        if close:
+            raise click.BadParameter(
+                "unknown option '{}'. Did you mean '--{}'?".format(tok, close[0]))
+        raise click.BadParameter(
+            "unknown option '{}': it is neither a Metalink option nor a "
+            "supported Snakemake option; it was NOT applied.".format(tok))
 
 
 def build_command(mode):
@@ -8174,45 +8836,51 @@ def build_command(mode):
                 'or use the config file directly.'
             )
 
-        # 1. --generate-config，must spicify -i
-        if generate_config:
-            if not input_tsv:
-                raise click.BadParameter(
-                    '-i/--input-tsv is required when using --generate-config.'
+        try:
+            # 1. --generate-config，must spicify -i
+            if generate_config:
+                if not input_tsv:
+                    raise click.BadParameter(
+                        '-i/--input-tsv is required when using --generate-config.'
+                    )
+                exec_workflow_generate_config_only(
+                    mode, input_tsv, jobs, working_dir, db_dir, project_name,
+                    cli_provided=provided_config_sources, **kw
                 )
-            exec_workflow_generate_config_only(
-                mode, input_tsv, jobs, working_dir, db_dir, project_name,
-                cli_provided=provided_config_sources, **kw
-            )
-            return
+                return
 
-        # 2. --configfile or use template config
-        if configfile:
-            # project_name is an explicit cmd_func parameter (not in **kw);
-            # thread it through only when the user actually passed it
-            if ctx.get_parameter_source('project_name') == click.core.ParameterSource.COMMANDLINE:
-                kw['project_name'] = project_name
-            exec_workflow_with_existing_config(
-                mode=mode, config_f=configfile, jobs=jobs, verbose=verbose,
-                silent=silent, dryrun=dryrun,
-                snakemake_args=snakemake_args, **kw
-            )
-        else:
-            if not input_tsv:
-                raise click.BadParameter('-i/--input-tsv or -c/--configfile is required.')
-            exec_workflow(mode, input_tsv, working_dir, jobs,
-                        verbose, silent, dryrun,
-                        db_dir, project_name, snakemake_args,
-                        cli_provided=provided_config_sources, **kw)
+            # 2. --configfile or use template config
+            if configfile:
+                # project_name is an explicit cmd_func parameter (not in **kw);
+                # thread it through only when the user actually passed it
+                if ctx.get_parameter_source('project_name') == click.core.ParameterSource.COMMANDLINE:
+                    kw['project_name'] = project_name
+                exec_workflow_with_existing_config(
+                    mode=mode, config_f=configfile, jobs=jobs, verbose=verbose,
+                    silent=silent, dryrun=dryrun,
+                    snakemake_args=snakemake_args, **kw
+                )
+            else:
+                if not input_tsv:
+                    raise click.BadParameter('-i/--input-tsv or -c/--configfile is required.')
+                exec_workflow(mode, input_tsv, working_dir, jobs,
+                            verbose, silent, dryrun,
+                            db_dir, project_name, snakemake_args,
+                            cli_provided=provided_config_sources, **kw)
+        except ValueError as exc:
+            raise click.BadParameter(str(exc)) from None
 
     # Apply common options in reverse so that the first item in the list appears first in help
     for opt in reversed(common_options):
         cmd_func = opt(cmd_func)
     cmd_func = add_mode_options(mode)(cmd_func)
     for _p in getattr(cmd_func, '__click_params__', []):
-        if _p.name in ('delete_bam', 'keep_drep_data', 'keep_vs2_iter0',
+        if _p.name in ('delete_bam', 'keep_multi_bam', 'keep_drep_data', 'keep_vs2_iter0',
                        'keep_assembly_intermediate', 'kraken2_taxonomy_jobs'):
             _p._section_name = 'Intermediate files & resources'
+        if _p.name == 'snakemake_args':
+            _p.hidden = True
+        _p.panel = getattr(_p, '_section_name', 'General options')
 
     doc = {
         'b': """
@@ -8266,6 +8934,13 @@ Project-MAG-read-level analysis: map reads to the project-level MAG reference an
         context_settings=dict(ignore_unknown_options=True),
         short_help=doc.strip()
     )(cmd_func)
+    ordered_sections = ['General options', 'Intermediate files & resources']
+    ordered_sections += [s for s in _SECTION_ORDER[mode] if s not in ordered_sections]
+    cmd_func.panels = [
+        AlignedOptionPanel(section, column_types=['opt_all', 'metavar', 'help'])
+        for section in ordered_sections
+        if any(getattr(p, 'panel', None) == section for p in cmd_func.params)
+    ]
     return cmd_func
 
 import shutil
@@ -8274,8 +8949,8 @@ def get_width():
         return shutil.get_terminal_size().columns
     except Exception:
         return 200
-class OrderedGroup(click.Group):
-    """Group that lists setup commands before analysis modes, in sections."""
+class OrderedGroup(click.RichGroup):
+    """Group that lists setup commands before analysis modes."""
 
     setup_commands = ('get-envs', 'download-database')
 
@@ -8283,19 +8958,6 @@ class OrderedGroup(click.Group):
         names = [n for n in self.setup_commands if n in self.commands]
         names += [n for n in self.commands if n not in self.setup_commands]
         return names
-
-    def format_commands(self, ctx, formatter):
-        sections = [
-            ('Setup (run once before analysis)', self.setup_commands),
-            ('Analysis modes',
-             [n for n in self.commands if n not in self.setup_commands]),
-        ]
-        for title, names in sections:
-            rows = [(n, self.commands[n].get_short_help_str())
-                    for n in names if n in self.commands]
-            if rows:
-                with formatter.section(title):
-                    formatter.write_dl(rows)
 
 @click.group(cls=OrderedGroup,
     context_settings=dict(
@@ -8325,6 +8987,17 @@ build_command('vm')
 build_command('vmc')
 build_command('vmcr')
 build_command('pmr')
+
+cli.panels = [
+    click.RichCommandPanel(
+        'Setup (run once before analysis)',
+        commands=list(cli.setup_commands),
+    ),
+    click.RichCommandPanel(
+        'Analysis modes',
+        commands=[n for n in cli.commands if n not in cli.setup_commands],
+    ),
+]
 
 
 def get_snakefile(filename='Snakefile'):
@@ -8495,7 +9168,7 @@ def make_download_config(db_dir, databases, kraken2_taxonomy_db_size,
     invalid = [d for d in selected if d not in DOWNLOAD_DATABASE_CHOICES]
     if invalid:
         raise ValueError(
-            'unknown database(s): {}; choose from {}'.format(
+            '--databases contains unknown database(s): {}; choose from {}'.format(
                 ', '.join(invalid), ', '.join(DOWNLOAD_DATABASE_CHOICES)))
     cfg['Databases'] = selected
 
@@ -8546,6 +9219,16 @@ def make_download_config(db_dir, databases, kraken2_taxonomy_db_size,
     _compact_yaml(config_f)
 
 
+def _bad_parameter_on_value_error(func):
+    @wraps(func)
+    def wrapper(*args, **kwargs):
+        try:
+            return func(*args, **kwargs)
+        except ValueError as exc:
+            raise click.BadParameter(str(exc)) from None
+    return wrapper
+
+
 @cli.command(
     'download-database',
     context_settings=dict(ignore_unknown_options=True),
@@ -8568,7 +9251,7 @@ def make_download_config(db_dir, databases, kraken2_taxonomy_db_size,
 @click.option(
     '--databases',
     default=','.join(DOWNLOAD_DATABASE_CHOICES),
-    type=CommaSeparatedChoice(DOWNLOAD_DATABASE_CHOICES),
+    type=str,
     show_default=True,
     help=(
         'comma-separated list of database names to download, using any of the '
@@ -8634,6 +9317,7 @@ def make_download_config(db_dir, databases, kraken2_taxonomy_db_size,
               'Useful for validating workflow logic and checking input/output expectations.'
               )
 @click.argument('snakemake_args', nargs=-1, type=click.UNPROCESSED)
+@_bad_parameter_on_value_error
 def download_database(db_dir, jobs, databases,
                       kraken2_taxonomy_db_size, kraken2_function_db_size,
                       delete_archives, generate_config, configfile,
@@ -8655,6 +9339,10 @@ def download_database(db_dir, jobs, databases,
       3. From config:  metalink download-database -c CONFIG [--verbose ...]
     '''
     set_logger(silent=silent)
+    if not silent:
+        logging.info(f'Metalink {__version__}')
+        logging.info(' '.join(map(shlex.quote, sys.argv)))
+        logging.info(f'Working directory is set to: {os.getcwd()}')
 
     _validate_passthrough_args('download-database', snakemake_args)
 
@@ -8686,6 +9374,8 @@ def download_database(db_dir, jobs, databases,
     # 1. --generate-config: write the config and stop.
     if generate_config:
         config_f = _generated_download_config_path(db_dir)
+        if not silent:
+            logging.info('Database download directory is set to: %s', os.path.abspath(db_dir))
         make_download_config(db_dir, databases, kraken2_taxonomy_db_size,
                              kraken2_function_db_size, delete_archives, config_f)
         logging.info('Config file written to %s', config_f)
@@ -8760,10 +9450,13 @@ def download_database(db_dir, jobs, databases,
     db_dir = str(cfg.get('Directory', {}).get('database', {}).get('DBDIR') or '')
     if not db_dir:
         raise ValueError(
-            'Config {} does not set Directory.database.DBDIR.'.format(config_f))
+            'Config {} does not set Directory.database.DBDIR; '
+            'set it in the config or use -d/--db-dir.'.format(config_f))
     if not os.path.isabs(db_dir):
         db_dir = os.path.abspath(os.path.join(os.path.dirname(config_f), db_dir))
     os.makedirs(db_dir, exist_ok=True)
+    if not silent:
+        logging.info('Database download directory is set to: %s', db_dir)
 
     selected_dbs = cfg.get('Databases') or list(DOWNLOAD_DATABASE_CHOICES)
     if isinstance(selected_dbs, str):
@@ -8771,7 +9464,7 @@ def download_database(db_dir, jobs, databases,
     invalid = [d for d in selected_dbs if d not in DOWNLOAD_DATABASE_CHOICES]
     if invalid:
         raise ValueError(
-            'unknown database(s) in {}: {}; choose from {}'.format(
+            '--databases in {} contains unknown database(s): {}; choose from {}'.format(
                 config_f, ', '.join(invalid), ', '.join(DOWNLOAD_DATABASE_CHOICES)))
 
     # Conda environment names come from the config's conda_envs section

@@ -38,26 +38,60 @@ Params_b_sample:
     samtools_sort_mem: 768M
     extra_args: ""
     # extra_args: "--custom-flag"   # user-supplied extra mapping aligner
-  05_metawrap_binning_depth:
+  05_binning:
+    # Bin-set IDs [s-metabat2,s-maxbin2,s-concoct,s-metabinner,s-comebin,s-semibin2,s-vamb,s-metadecoder,s-metacat,m-metabat2,m-maxbin2,m-concoct,m-metabinner,m-comebin,m-semibin2,m-vamb,m-metadecoder,m-metacat,c-semibin2,c-vamb]; select any combination.
+    # Prefix meanings: s- = single-sample; m- = multi-sample using cross-mapping coverage within each binning_group; c- = contig-concatenated multi-sample; m-/c- require binning_group.
+    tools: "s-metabat2,s-maxbin2,s-concoct"
     threads: 8
+    # Independent extra_args for every selectable bin-set ID.
+    s-metabat2_extra_args: "-m 1500"
+    s-maxbin2_extra_args: "-min_contig_length 1500"
+    s-concoct_extra_args: "-l 1500"
+    s-metabinner_extra_args: "--kmer-length 4"
+    s-comebin_extra_args: "-d cpu"
+    s-semibin2_extra_args: "--self-supervised --engine cpu -m 1500"
+    s-vamb_extra_args: "-m 1500 --minfasta 200000"
+    s-metadecoder_extra_args: "--min_sequence_length 2000 --disable_gpu"
+    s-metacat_extra_args: "-m 1500 --swdpgmm-engine cpu"
+    m-metabat2_extra_args: "-m 1500"
+    m-maxbin2_extra_args: "-min_contig_length 1500"
+    m-concoct_extra_args: "-l 1500"
+    m-metabinner_extra_args: "--kmer-length 4"
+    m-comebin_extra_args: "-d cpu"
+    m-semibin2_extra_args: "--self-supervised --engine cpu -m 1500"
+    m-vamb_extra_args: "-m 1500 --minfasta 200000"
+    m-metadecoder_extra_args: "--min_sequence_length 2000 --disable_gpu"
+    m-metacat_extra_args: "-m 1500 --swdpgmm-engine cpu"
+    c-semibin2_extra_args: "--self-supervised --engine cpu -m 1500"
+    c-vamb_extra_args: "-m 1500 --minfasta 200000"
+  05_binning_depth:
+    source: "aemb"  # m-/c- only; s- always inherits 03_mapping.method and its BAM
+    aemb_extra_args: "-R 6"
+    method: "mean"  # mean / trimmed_mean; CoverM statistic for BAM-backed depth
     min_read_percent_identity: 97
+    min_read_aligned_length: 0
     contig_end_exclusion: 75
     min_contig_length: 1500
-    binning_tools: "metabat2,maxbin2,concoct"
+    threads: 8  # AEMB and CoverM depth generation; BAM mapping uses 03_mapping.threads
+  06_bin_refinement:
+    method: "binette"  # binette / metawrap
+  06_bin_refinement_metawrap:
     max_memory_gb: 512
     extra_args: ""
-    # extra_args: "--custom-flag"   # user-supplied extra metaWRAP binning
-  06_metawrap_bin_refinement:
-    max_memory_gb: 512
+  06_bin_refinement_binette:
+    threads: 8
+    min_length: 200000
+    max_length: 50000000
+    # Binette defaults to 2.0; Metalink uses 5.0 to match downstream QS scoring.
+    contamination_weight: 5.0
     extra_args: ""
-    # extra_args: "--custom-flag"   # user-supplied extra metaWRAP bin_refinement
   06_bin_checkm:
-    quality_method: "checkm2"  # checkm2 / checkm_checkm2
+    quality_method: "checkm2"  # checkm2: CheckM2 only; checkm_checkm2: CheckM for refinement/dRep + CheckM2 verification
     threads: 8
     min_completeness: 50
     max_contamination: 10
-    # bins must additionally pass a quality score filter: QS = completeness - 5*contamination >= min_quality_score
-    min_quality_score: 50
+    # quality score filter: QS = completeness - 5*contamination >= min_quality_score (default: 0)
+    min_quality_score: 0
   07_contigs_depth:
     threads: 8
     method: trimmed_mean
@@ -66,11 +100,11 @@ Params_b_sample:
     contig_end_exclusion: 75
     min_contig_length: 300
     extra_args: ""
-    # extra_args: "--custom-flag"   # user-supplied extra prodigal for contigs
-  08_bin_prodigal:
+    # extra_args: "--custom-flag"   # user-supplied extra pyrodigal for contigs
+  08_bin_pyrodigal:
     threads: 8
     extra_args: ""
-    # extra_args: "--custom-flag"   # user-supplied extra prodigal for MAGs
+    # extra_args: "--custom-flag"   # user-supplied extra pyrodigal for MAGs
   09_gene_depth:
     gene_depth_source: contig
     min_read_percent_identity: 95
@@ -221,6 +255,11 @@ Params_v_project:
     threads: 60
 
 Params_pmr_vm_sample:
+  03_depth:
+    source: "aemb"  # aemb: BAM-free strobealign --aemb; bam: 03_mapping + CoverM/ORF coordinates
+    # source: "bam"
+    aemb_extra_args: "-R 6"
+    aemb_threads: 20  # strobealign --aemb threads; BAM mapping uses 03_mapping.threads
   03_mapping:
     method: "minibwa"
     # method: "bwamem2"

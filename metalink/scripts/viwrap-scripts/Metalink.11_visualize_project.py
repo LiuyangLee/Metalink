@@ -240,7 +240,7 @@ def cli():
     parser = argparse.ArgumentParser(usage = argparse.SUPPRESS, formatter_class=argparse.RawDescriptionHelpFormatter,
         description = """Analyzing wrapper for microbiome
 
-Usage: python Metalink.11_visualize.py [options]
+Usage: python Metalink.11_visualize_project.py [options]
 
 Task: Visualize Metalink outputs for virus genomes from metagenomes
         """,

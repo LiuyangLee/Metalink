@@ -126,12 +126,13 @@ SOFT=$(cd "$(dirname "$0")" && pwd)
 # default params
 threads=1; mem=40; out="false"; comp=70; cont=10; x=10; c=70;
 bins1=None; bins2=None; bins3=None
+bins1_label=""; bins2_label=""; bins3_label=""
 # long options defaults
 run_checkm=true; refine=true; cherry_pick=true; dereplicate=partial; quick=false
-quality_method=checkm2; checkm2_env=metalink-checkm2-1.1.0; checkm2_db=""; checkm2_threads=8
+quality_method=checkm2; checkm2_env=metalink-checkm2-1.1.0-r2; checkm2_db=""; checkm2_threads=8
 
 # load in params
-OPTS=`getopt -o ht:m:o:x:c:A:B:C: --long help,skip-checkm,skip-refinement,skip-consolidation,keep-ambiguous,remove-ambiguous,quick,quality-method:,checkm2-env:,checkm2-db:,checkm2-threads: -- "$@"`
+OPTS=`getopt -o ht:m:o:x:c:A:B:C: --long help,skip-checkm,skip-refinement,skip-consolidation,keep-ambiguous,remove-ambiguous,quick,bins1-label:,bins2-label:,bins3-label:,quality-method:,checkm2-env:,checkm2-db:,checkm2-threads: -- "$@"`
 # make sure the params are entered correctly
 if [ $? -ne 0 ]; then help_message; exit 1; fi
 
@@ -153,7 +154,10 @@ while true; do
 		--keep-ambiguous) dereplicate=false; shift 1;;
 		--remove-ambiguous) dereplicate=complete; shift 1;;
 		--quick) quick=true; shift 1;;
-			--quality-method) quality_method=$2; shift 2;;
+			--bins1-label) bins1_label=$2; shift 2;;
+				--bins2-label) bins2_label=$2; shift 2;;
+				--bins3-label) bins3_label=$2; shift 2;;
+				--quality-method) quality_method=$2; shift 2;;
 			--checkm2-env) checkm2_env=$2; shift 2;;
 			--checkm2-db) checkm2_db=$2; shift 2;;
 			--checkm2-threads) checkm2_threads=$2; shift 2;;
@@ -229,7 +233,7 @@ if [[ -d $bins1 ]]; then
 			continue
 		fi
 		### modified by metalink ###
-		SIZE=$(stat -c%s "$F")
+		SIZE=$(stat -Lc%s "$F")
 		if (( $SIZE > 1000)) && (( $SIZE < 50000000)); then
 			cp $F ${out}/binsA/${BASE%.*}.fa
 		else
@@ -253,7 +257,7 @@ if [[ -d $bins2 ]]; then
 			continue
 		fi
 		### modified by metalink ###
-		SIZE=$(stat -c%s "$F")
+		SIZE=$(stat -Lc%s "$F")
 		if (( $SIZE > 1000)) && (( $SIZE < 50000000)); then
 			cp $F ${out}/binsB/${BASE%.*}.fa
 		else
@@ -275,7 +279,7 @@ if [[ -d $bins3 ]]; then
 			continue
 		fi
 		### modified by metalink ###
-		SIZE=$(stat -c%s "$F")
+		SIZE=$(stat -Lc%s "$F")
 		if (( $SIZE > 1000)) && (( $SIZE < 50000000)); then
 			cp $F ${out}/binsC/${BASE%.*}.fa
 		else
@@ -545,6 +549,26 @@ if [ "$run_checkm" == "true" ] && [ $dereplicate != "false" ]; then
 	head -n 1 binsO.stats > binsO.stats.tmp
 	cat binsO.stats | awk -v c="$comp" -v x="$cont" '$2>=c && $2<=100 && $3>=0 && $3<=x' >> binsO.stats.tmp
 	mv binsO.stats.tmp binsO.stats
+	if [ "$quality_method" == "checkm2" ]; then
+		awk 'NR == FNR {
+			if (FNR > 1) keep[$1]
+			next
+		}
+		FNR == 1 || ($1 in keep)' \
+			binsO.stats binsO.quality_report.tsv \
+			> binsO.quality_report.tsv.tmp
+		mv binsO.quality_report.tsv.tmp binsO.quality_report.tsv
+	fi
+	if [ "$quality_method" == "checkm_checkm2" ] && [ -s binsO.Chdb.tsv ]; then
+		awk 'NR == FNR {
+			if (FNR > 1) keep[$1]
+			next
+		}
+		FNR == 1 || ($1 in keep)' \
+			binsO.stats binsO.Chdb.tsv \
+			> binsO.Chdb.tsv.tmp
+		mv binsO.Chdb.tsv.tmp binsO.Chdb.tsv
+	fi
 	n=$(cat binsO.stats | grep -v comp | wc -l)
 	comm "Re-evaluating bin quality after contig de-replication is complete! There are still $n high quality bins."
 	if [ "$quality_method" == "checkm_checkm2" ] && [[ -n "$(find binsO -maxdepth 1 -name '*.fa' -print -quit)" ]]; then
@@ -577,10 +601,13 @@ if [ "${bins1:$((${#bins1}-1)):1}" = "/" ]; then bins1=${bins1%/*}; fi
 if [ "${bins2:$((${#bins2}-1)):1}" = "/" ]; then bins2=${bins2%/*}; fi
 if [ "${bins3:$((${#bins3}-1)):1}" = "/" ]; then bins3=${bins3%/*}; fi
 
+if [[ -z "$bins1_label" ]]; then bins1_label=${bins1##*/}; fi
+if [[ -z "$bins2_label" ]]; then bins2_label=${bins2##*/}; fi
+if [[ -z "$bins3_label" ]]; then bins3_label=${bins3##*/}; fi
 
 if [[ -s work_files/binsM.stats ]]; then
 	rm -r work_files/bins*
-	rm -r ${bins1##*/}* ${bins2##*/}* ${bins3##*/}*
+	rm -r ${bins1_label}_bins* ${bins2_label}_bins* ${bins3_label}_bins*
 fi
 
 mkdir -p work_files
@@ -599,17 +626,17 @@ fi
 cp work_files/binsO.quality_report.tsv metawrap_${comp}_${cont}_bins.quality_report.tsv
 ### modified with metalink ###
 
-cp -r work_files/binsA ${bins1##*/}
-cp work_files/binsA.stats ${bins1##*/}.stats
+cp -r work_files/binsA ${bins1_label}_bins
+cp work_files/binsA.stats ${bins1_label}_bins.stats
 
 if [[ $n_binnings -ge 2 ]]; then
-	cp -r work_files/binsB ${bins2##*/}
-	cp work_files/binsB.stats ${bins2##*/}.stats
+	cp -r work_files/binsB ${bins2_label}_bins
+	cp work_files/binsB.stats ${bins2_label}_bins.stats
 fi
 
 if [[ $n_binnings -eq 3 ]]; then
-	cp -r work_files/binsC ${bins3##*/}
-	cp work_files/binsC.stats ${bins3##*/}.stats
+	cp -r work_files/binsC ${bins3_label}_bins
+	cp work_files/binsC.stats ${bins3_label}_bins.stats
 fi
 
 

@@ -1,4 +1,7 @@
 import sys
+from setproctitle import setproctitle
+
+setproctitle('metalink_smk')
 
 # Detect graph-generation mode: stdout must be pure DOT syntax for `dot`
 _is_graph_mode = any(arg in sys.argv for arg in ['--rulegraph', '--dag', '--filegraph'])
@@ -11,7 +14,7 @@ def log_info(*args, **kwargs):
 
 import os
 
-path = config["Directory"]["work"]
+path = os.path.abspath(os.path.expanduser(config["Directory"]["work"]))
 path = os.path.join(path, '')
 os.makedirs(path, exist_ok=True)
 os.chdir(path)

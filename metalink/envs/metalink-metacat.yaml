@@ -1,0 +1,6 @@
+name: metalink-metacat-1.0.6
+channels:
+  - conda-forge
+  - bioconda
+dependencies:
+  - metacat =1.0.6

@@ -111,7 +111,7 @@ elif base_sample_assembly_method == "metaflye":
 else:
     raise ValueError(f"Unsupported assembly method for path generation: {base_sample_assembly_method}")
 
-if base_sample_read_type == "single":
+if base_sample_read_type == "single" and base_sample_assembly_method == "megahit":
     rule b_sample_02_assembly_megahit:
         input:
             r_s = path + 'results/b-sample/01_trim/{sample}_trimmed_s.fastq.gz',
@@ -159,7 +159,7 @@ if base_sample_read_type == "single":
             megahit --continue -r {input.r_s} -t {threads} $KMER_ARGS -o {params.path} {params.extra_args} >> {log} 2>&1
             touch {output.mk}
             """
-elif base_sample_read_type == "single-rna":
+elif base_sample_read_type == "single-rna" and base_sample_assembly_method == "spades":
     rule b_sample_02_assembly_rnaspades:
         input:
             r_s = path + 'results/b-sample/01_trim/{sample}_trimmed_s.fastq.gz',
@@ -493,6 +493,7 @@ rule b_sample_03_index_bwamem:
         assembly_filter = path + 'results/b-sample/03_assembly_filter/{sample}/{sample}.assembly_filter.fa',
     output:
         mk = path + 'markers/b-sample/03_index/bwamem/{sample}.mk',
+        fa = path + 'results/b-sample/03_index/bwamem/{sample}.assembly_filter.fna',
     params:
         contigs_map = path + 'results/b-sample/03_index/bwamem/{sample}.assembly_filter.fna',
         prefix      = path + 'results/b-sample/03_index/bwamem/{sample}.assembly_filter',
@@ -517,8 +518,8 @@ rule b_sample_03_mapping_bwamem:
         r_s = path + 'results/b-sample/01_trim/{sample}_trimmed_s.fastq.gz',
         mk = path + 'markers/b-sample/03_index/bwamem/{sample}.mk',
     output:
-        bam = path + 'results/b-sample/03_mapping/bwamem/{sample}.bam',
-        mk = path + 'markers/b-sample/03_mapping/bwamem/{sample}.mk',
+        bam = path + 'results/b-sample/03_mapping/s/bwamem/{sample}.bam',
+        mk = path + 'markers/b-sample/03_mapping/s/bwamem/{sample}.mk',
     params:
         prefix = path + 'results/b-sample/03_index/bwamem/{sample}.assembly_filter',
         sort_mem = config["Params_b_sample"]["03_mapping"].get("samtools_sort_mem", "2G"),
@@ -528,9 +529,9 @@ rule b_sample_03_mapping_bwamem:
     priority: 60
     threads: config["Params_b_sample"]["03_mapping"]["threads"]
     log:
-        path + 'logs/b-sample/03_mapping/bwamem/{sample}.03_mapping.log'
+        path + 'logs/b-sample/03_mapping/s/bwamem/{sample}.03_mapping.log'
     benchmark:
-        path + 'benchmarks/b-sample/03_mapping/bwamem/{sample}.03_mapping.benchmark'
+        path + 'benchmarks/b-sample/03_mapping/s/bwamem/{sample}.03_mapping.benchmark'
     shell:
         """
         (bwa mem -t {threads} {params.mapping_extra_args} {params.prefix} {input.r_s} \
@@ -548,6 +549,7 @@ rule b_sample_03_index_bwamem2:
         assembly_filter = path + 'results/b-sample/03_assembly_filter/{sample}/{sample}.assembly_filter.fa',
     output:
         mk = path + 'markers/b-sample/03_index/bwamem2/{sample}.mk',
+        fa = path + 'results/b-sample/03_index/bwamem2/{sample}.assembly_filter.fna',
     params:
         contigs_map = path + 'results/b-sample/03_index/bwamem2/{sample}.assembly_filter.fna',
         prefix      = path + 'results/b-sample/03_index/bwamem2/{sample}.assembly_filter',
@@ -572,8 +574,8 @@ rule b_sample_03_mapping_bwamem2:
         r_s = path + 'results/b-sample/01_trim/{sample}_trimmed_s.fastq.gz',
         mk = path + 'markers/b-sample/03_index/bwamem2/{sample}.mk',
     output:
-        bam = path + 'results/b-sample/03_mapping/bwamem2/{sample}.bam',
-        mk = path + 'markers/b-sample/03_mapping/bwamem2/{sample}.mk',
+        bam = path + 'results/b-sample/03_mapping/s/bwamem2/{sample}.bam',
+        mk = path + 'markers/b-sample/03_mapping/s/bwamem2/{sample}.mk',
     params:
         prefix = path + 'results/b-sample/03_index/bwamem2/{sample}.assembly_filter',
         sort_mem = config["Params_b_sample"]["03_mapping"].get("samtools_sort_mem", "2G"),
@@ -583,9 +585,9 @@ rule b_sample_03_mapping_bwamem2:
     priority: 60
     threads: config["Params_b_sample"]["03_mapping"]["threads"]
     log:
-        path + 'logs/b-sample/03_mapping/bwamem2/{sample}.03_mapping.log'
+        path + 'logs/b-sample/03_mapping/s/bwamem2/{sample}.03_mapping.log'
     benchmark:
-        path + 'benchmarks/b-sample/03_mapping/bwamem2/{sample}.03_mapping.benchmark'
+        path + 'benchmarks/b-sample/03_mapping/s/bwamem2/{sample}.03_mapping.benchmark'
     shell:
         """
         (bwa-mem2 mem -t {threads} {params.mapping_extra_args} {params.prefix} {input.r_s} \
@@ -602,6 +604,7 @@ rule b_sample_03_index_minibwa:
         assembly_filter = path + 'results/b-sample/03_assembly_filter/{sample}/{sample}.assembly_filter.fa',
     output:
         mk = path + 'markers/b-sample/03_index/minibwa/{sample}.mk',
+        fa = path + 'results/b-sample/03_index/minibwa/{sample}.assembly_filter.fna',
     params:
         contigs_map = path + 'results/b-sample/03_index/minibwa/{sample}.assembly_filter.fna',
         prefix      = path + 'results/b-sample/03_index/minibwa/{sample}.assembly_filter',
@@ -626,8 +629,8 @@ rule b_sample_03_mapping_minibwa:
         r_s = path + 'results/b-sample/01_trim/{sample}_trimmed_s.fastq.gz',
         mk = path + 'markers/b-sample/03_index/minibwa/{sample}.mk',
     output:
-        bam = path + 'results/b-sample/03_mapping/minibwa/{sample}.bam',
-        mk = path + 'markers/b-sample/03_mapping/minibwa/{sample}.mk',
+        bam = path + 'results/b-sample/03_mapping/s/minibwa/{sample}.bam',
+        mk = path + 'markers/b-sample/03_mapping/s/minibwa/{sample}.mk',
     params:
         prefix = path + 'results/b-sample/03_index/minibwa/{sample}.assembly_filter',
         sort_mem = config["Params_b_sample"]["03_mapping"].get("samtools_sort_mem", "2G"),
@@ -637,9 +640,9 @@ rule b_sample_03_mapping_minibwa:
     priority: 60
     threads: config["Params_b_sample"]["03_mapping"]["threads"]
     log:
-        path + 'logs/b-sample/03_mapping/minibwa/{sample}.03_mapping.log'
+        path + 'logs/b-sample/03_mapping/s/minibwa/{sample}.03_mapping.log'
     benchmark:
-        path + 'benchmarks/b-sample/03_mapping/minibwa/{sample}.03_mapping.benchmark'
+        path + 'benchmarks/b-sample/03_mapping/s/minibwa/{sample}.03_mapping.benchmark'
     shell:
         """
         (minibwa map -t {threads} {params.mapping_extra_args} \
@@ -660,6 +663,7 @@ rule b_sample_03_index_strobealign:
         r_s = expand(path + 'results/b-sample/01_trim/{sample}_trimmed_s.fastq.gz', sample=SAMPLE_INDEX),
     output:
         mk = path + 'markers/b-sample/03_index/strobealign/{sample}.mk',
+        fa = path + 'results/b-sample/03_index/strobealign/{sample}.assembly_filter.fna',
     params:
         contigs_map = path + 'results/b-sample/03_index/strobealign/{sample}.assembly_filter.fna',
         len_lst     = path + 'results/b-sample/03_index/strobealign/{sample}.unique_scaled_length.txt',
@@ -709,8 +713,8 @@ rule b_sample_03_mapping_strobealign:
         r_s = path + 'results/b-sample/01_trim/{sample}_trimmed_s.fastq.gz',
         mk = path + 'markers/b-sample/03_index/strobealign/{sample}.mk',
     output:
-        bam = path + 'results/b-sample/03_mapping/strobealign/{sample}.bam',
-        mk = path + 'markers/b-sample/03_mapping/strobealign/{sample}.mk',
+        bam = path + 'results/b-sample/03_mapping/s/strobealign/{sample}.bam',
+        mk = path + 'markers/b-sample/03_mapping/s/strobealign/{sample}.mk',
     params:
         contigs_map = path + 'results/b-sample/03_index/strobealign/{sample}.assembly_filter.fna',
         sort_mem = config["Params_b_sample"]["03_mapping"].get("samtools_sort_mem", "2G"),
@@ -720,9 +724,9 @@ rule b_sample_03_mapping_strobealign:
     priority: 60
     threads: config["Params_b_sample"]["03_mapping"]["threads"]
     log:
-        path + 'logs/b-sample/03_mapping/strobealign/{sample}.03_mapping.log'
+        path + 'logs/b-sample/03_mapping/s/strobealign/{sample}.03_mapping.log'
     benchmark:
-        path + 'benchmarks/b-sample/03_mapping/strobealign/{sample}.03_mapping.benchmark'
+        path + 'benchmarks/b-sample/03_mapping/s/strobealign/{sample}.03_mapping.benchmark'
     shell:
         """
         function process_number() {{
@@ -747,7 +751,7 @@ rule b_sample_03_mapping_strobealign:
 rule b_sample_04_bam_summary:
     priority: 80
     input:
-        bam_raw = path + 'results/b-sample/03_mapping/' + base_sample_mapping_method + '/{sample}.bam',
+        bam_raw = path + 'results/b-sample/03_mapping/s/' + base_sample_mapping_method + '/{sample}.bam',
     output:
         stat_raw = path + 'results/b-sample/04_bam_summary/{sample}.contigs_bam_stats.tsv',
     threads: config["Params_b_sample"]["03_mapping"]["threads"]
@@ -762,18 +766,19 @@ rule b_sample_04_bam_summary:
         samtools flagstat {input.bam_raw} > {output.stat_raw} 2> {log}
         """
 
-rule b_sample_07_contigs_prodigal:
+rule b_sample_07_contigs_pyrodigal:
     priority: 80
     input:
         mk1 = base_get_03_mapping_rule_mk,
-        bam = path + 'results/b-sample/03_mapping/' + base_sample_mapping_method + '/{sample}.bam',
+        bam = path + 'results/b-sample/03_mapping/s/' + base_sample_mapping_method + '/{sample}.bam',
     output:
         contigs_fna = path + 'results/b-sample/07_contigs/contigs_fna/{sample}.fna',
         protein_ffn = path + 'results/b-sample/07_contigs/contigs_protein_ffn/{sample}.ffn',
         protein_faa = path + 'results/b-sample/07_contigs/contigs_protein_faa/{sample}.faa',
+        binette_protein_faa = path + 'results/b-sample/07_contigs/contigs_protein_faa/{sample}.binette.faa',
         length = path + 'results/b-sample/07_contigs/contigs_ffn_length/{sample}',
         assembly_filter_depth = path + 'results/b-sample/07_contigs/contigs_filter_depth/{sample}',
-        ORF_loci = path + 'results/b-sample/07_contigs/contigs_ORF_loci/{sample}',
+        ORF_loci = path + 'results/b-sample/07_contigs/contigs_orf_loci/{sample}',
     conda:
         config["conda_envs"]["metalink-main"]
     threads: config["Params_b_sample"]["07_contigs_depth"]["threads"]
@@ -792,14 +797,15 @@ rule b_sample_07_contigs_prodigal:
     shell:
         """
         if [ -s {params.ctg} ]; then
-            rm -f {output.contigs_fna} {output.protein_ffn} {output.protein_faa} {output.length} {output.assembly_filter_depth} {output.ORF_loci} {params.assembly_filter_depth}
+            rm -f {output.contigs_fna} {output.protein_ffn} {output.protein_faa} {output.binette_protein_faa} {output.length} {output.assembly_filter_depth} {output.ORF_loci} {params.assembly_filter_depth}
             sed -e "s|^>|>{params.sample}---|" {params.ctg} > {output.contigs_fna}
-            prodigal \
+            pyrodigal \
                 -p meta \
-                -q {params.extra_args} \
+                -j {threads} {params.extra_args} \
                 -i {output.contigs_fna} \
                 -d {output.protein_ffn} \
                 -a {output.protein_faa} -o /dev/null
+            sed -e "s|^>{params.sample}---|>|" {output.protein_faa} > {output.binette_protein_faa}
             seqkit fx2tab -l -n -i -H -j {threads} {output.protein_ffn} > {output.length}
             COVERM_EXIT=0
             coverm contig \
@@ -832,7 +838,7 @@ rule b_sample_07_contigs_prodigal:
             rm -f {params.assembly_filter_depth}
         else
             echo "The assembly_filter is empty, pass."
-            touch {output.contigs_fna} {output.protein_ffn} {output.protein_faa} {output.length} {output.assembly_filter_depth} {output.ORF_loci}
+            touch {output.contigs_fna} {output.protein_ffn} {output.protein_faa} {output.binette_protein_faa} {output.length} {output.assembly_filter_depth} {output.ORF_loci}
         fi >{log} 2>&1
         """
 
@@ -840,8 +846,8 @@ if gene_depth_source == "orf":
     rule b_sample_07_contigs_orf_depth:
         """Compute per-ORF mean depth from the contig BAM and ORF coordinates."""
         input:
-            bam = path + 'results/b-sample/03_mapping/' + base_sample_mapping_method + '/{sample}.bam',
-            ORF_loci = path + 'results/b-sample/07_contigs/contigs_ORF_loci/{sample}',
+            bam = path + 'results/b-sample/03_mapping/s/' + base_sample_mapping_method + '/{sample}.bam',
+            ORF_loci = path + 'results/b-sample/07_contigs/contigs_orf_loci/{sample}',
         output:
             orf_depth = path + 'results/b-sample/07_contigs/contigs_orf_depth/{sample}',
         params:

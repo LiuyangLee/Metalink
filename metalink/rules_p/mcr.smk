@@ -63,7 +63,7 @@ rule mcr_sample_01_unmapped_reads_trim_merge:
     threads: config["Params_mcr_sample"]["01_unmapped_reads_trim_merge"]["threads"]
     conda: config["conda_envs"]["metalink-main"]
     params:
-        bam = path + 'results/b-sample/03_mapping/' + base_sample_mapping_method + '/{sample}.bam',
+        bam = path + 'results/b-sample/03_mapping/s/' + base_sample_mapping_method + '/{sample}.bam',
         length_required = config["Params_mcr_sample"]["01_unmapped_reads_trim_merge"]["length_required"],
         n_base_limit = config["Params_mcr_sample"]["01_unmapped_reads_trim_merge"]["n_base_limit"],
         compression = config["Params_mcr_sample"]["01_unmapped_reads_trim_merge"]["compression"],
@@ -780,7 +780,7 @@ rule mcr_project_00_FragGeneScanRs_stats:
         # Process faa.stats files
         for file1 in {input.faa}; do
             if [ -s {output.faa} ]; then
-                echo "pass"
+                :
             else
                 echo -e "ID\tformat_faa\ttype_faa\tnum_seqs_faa\tsum_len_faa\tmin_len_faa\tavg_len_faa\tmax_len_faa" > {output.faa}
             fi
@@ -790,7 +790,7 @@ rule mcr_project_00_FragGeneScanRs_stats:
         # Process fna.stats files
         for file1 in {input.fna}; do
             if [ -s {output.fna} ]; then
-                echo "pass"
+                :
             else
                 echo -e "ID\tformat_fna\ttype_fna\tnum_seqs_fna\tsum_len_fna\tmin_len_fna\tavg_len_fna\tmax_len_fna" > {output.fna}
             fi
@@ -800,7 +800,7 @@ rule mcr_project_00_FragGeneScanRs_stats:
         # Process ffn.stats files
         for file1 in {input.ffn}; do
             if [ -s {output.ffn} ]; then
-                echo "pass"
+                :
             else
                 echo -e "ID\tformat_ffn\ttype_ffn\tnum_seqs_ffn\tsum_len_ffn\tmin_len_ffn\tavg_len_ffn\tmax_len_ffn" > {output.ffn}
             fi

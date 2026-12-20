@@ -1,0 +1,6 @@
+name: metalink-vamb-5.0.4
+channels:
+  - conda-forge
+  - bioconda
+dependencies:
+  - vamb =5.0.4

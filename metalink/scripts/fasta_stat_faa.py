@@ -71,7 +71,7 @@ def fasta_sum(fasta_dir, fasta_extension, tsv_file):
     df.to_csv(tsv_file, sep = '\t', index=False)
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description = 'This script is used to count basic information of sequences in all fasta files in a folder', add_help = False, usage = '\npython fasta_stat_faa.py -i [fasta.dir] -x [fasta.extension] -o [output.file]\npython fasta_stat.py --input [fasta.dir] --extension [fasta.extension] --output [output.file]')
+    parser = argparse.ArgumentParser(description = 'This script is used to count basic information of sequences in all fasta files in a folder', add_help = False, usage = '\npython fasta_stat_faa.py -i [fasta.dir] -x [fasta.extension] -o [output.file]\npython fasta_stat_faa.py --input [fasta.dir] --extension [fasta.extension] --output [output.file]')
     parser.add_argument('-i', '--input', metavar = '[fasta.dir]', help = 'Input fasta file directory', required = True)
     parser.add_argument('-x', '--extension', metavar = '[fasta.extension]', help = 'Input fasta file extension (e.g., fa, fna, faa, ffn, etc.)', required = True)
     parser.add_argument('-o', '--output', metavar = '[output.file]', help = 'Output statistics file', required = True)

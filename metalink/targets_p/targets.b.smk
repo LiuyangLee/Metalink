@@ -22,4 +22,3 @@ rule b_end_target:
         p_mag_quality = expand(path + 'results/b-project/08_MAG_quality_summary/{project}.MAG_quality_summary.tsv', project=PROJECT_INDEX) if RUN_PROJECT_LEVEL else [],
         s_mk_08 = expand(path + 'markers/b-sample/12_delete_bam/{sample}.mk', sample=SAMPLE_INDEX) if not keep_intermediate('bam') else [],
         s_b_mk_03 = expand(path + 'markers/b-sample/03_delete_assembly_intermediate/{sample}.mk', sample=SAMPLE_INDEX) if config.get('skip_level', 0) < 2 and not keep_intermediate('assembly') else [],
-        s_mk_15 = expand(path + 'markers/b-sample/12_delete_metawrap_work_files/{sample}.mk', sample=SAMPLE_INDEX) if config.get('skip_level', 0) < 3 and not keep_intermediate('assembly') else [],
