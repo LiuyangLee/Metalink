@@ -223,13 +223,17 @@ metalink pmr \
 
 ## Documentation
 
-Detailed documentation is available in [Detailed Documentation](README_DETAIL.md), including:
-- Full installation options and environment list
-- Database versions and custom paths
-- All CLI parameters and config file reference
-- Skip-level use cases and input requirements
-- Output file descriptions and visualization
-- FAQ and troubleshooting
+Detailed documentation is available in [Detailed Documentation](README_DETAIL.md) ([Table of Contents](README_DETAIL.md#table-of-contents)), including:
+- [Installation & Setup](README_DETAIL.md#installation--setup): full installation options and the workflow environment list
+- [Database Setup](README_DETAIL.md#database-setup): [database versions](README_DETAIL.md#which-databases-do-i-need) and [custom paths](README_DETAIL.md#custom-paths)
+- [Input File Formats](README_DETAIL.md#input-file-formats) and [Read Type](README_DETAIL.md#read-type): sample sheet formats, read types, and input columns
+- [Analysis Modes](README_DETAIL.md#analysis-modes) and [Choosing a Mode](README_DETAIL.md#choosing-a-mode): mode hierarchy, capabilities, and selection guidance
+- [Configuration & Parameters](README_DETAIL.md#configuration--parameters): CLI parameters and the config file reference
+- [Skip-Level: Reusing Pre-Computed Results](README_DETAIL.md#skip-level-reusing-pre-computed-results): use cases and input requirements
+- [Binning and Bin Refinement](README_DETAIL.md#binning-and-bin-refinement): binning configurations, depth sources, and refinement methods
+- [Workflow Management](README_DETAIL.md#workflow-management) and [How to Tell if a Run Completed Successfully](README_DETAIL.md#how-to-tell-if-a-run-completed-successfully): execution, resuming, cleanup, and completion checks
+- [Output File Formats](README_DETAIL.md#output-file-formats): output file descriptions and [visualization outputs](README_DETAIL.md#visualization-outputs)
+- [FAQ & Troubleshooting](README_DETAIL.md#faq--troubleshooting)
 
 ## Citation
 
@@ -237,7 +241,7 @@ If you use Metalink in your research, please cite:
 
 > Li et al. (2026). Metalink: Joint taxonomic and functional profiling of metagenomes and metatranscriptomes across resolution scales. *bioRxiv*. https://doi.org/10.64898/2026.10.13.759005
 
-Additionally, see [Detailed Documentation](README_DETAIL.md) for the complete list of software references, and please cite these tools used in your analysis.
+Additionally, see [Detailed Documentation](README_DETAIL.md#citation) for the complete list of software references, and please cite these tools used in your analysis.
 
 ## License
 
