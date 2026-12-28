@@ -58,6 +58,12 @@ def _pmr_vm_get_mk(wildcards, rule_type):
 
 pmr_vm_get_03_mapping_rule_mk = lambda wc: _pmr_vm_get_mk(wc, "mapping")
 
+pmr_vm_drep_ani = config["Params_pmr_vm_project"]["02_quality_gate"].get("drep_ani", 95)
+pmr_vm_drep_suffix = "99" if pmr_vm_drep_ani == 99 else "95"
+pmr_vm_drep_dir = path + 'results/m-project/01_drep_project_' + pmr_vm_drep_suffix + '/{project}/dereplicated_genomes/'
+pmr_vm_drep_rep_col = "dRep_" + pmr_vm_drep_suffix + "_representative"
+pmr_vm_drep_mk = path + 'markers/m-project/01_drep_project_' + pmr_vm_drep_suffix + '/{project}.mk'
+
 
 def _pmr_vm_project_07_iphop_get_suffix():
     # custom_MAGs_dir still belongs to Params_v_project (v-p chain); pmr_vm mirrors
@@ -120,6 +126,7 @@ rule pmr_vm_project_02_quality_gate:
         vclust_dir = path + 'results/v-project/06_vclust/{project}/vMAGs_clusters_fna/',
         gated_dir = path + 'results/pmr_vm-project/02_quality_gate/{project}.vMAGs_gated',
         gated_rep_list = path + 'results/pmr_vm-project/02_quality_gate/{project}.vMAGs_vclust.gated.list',
+        drep_rep_col = pmr_vm_drep_rep_col,
     conda: config["conda_envs"]["metalink-main"]
     priority: 1
     threads: 1
@@ -138,6 +145,7 @@ rule pmr_vm_project_02_quality_gate:
             --MAGs_max_contamination1 {params.MAGs_max_contamination1} \
             --MAGs_min_completeness2 {params.MAGs_min_completeness2} \
             --MAGs_max_contamination2 {params.MAGs_max_contamination2} \
+            --drep_rep_col {params.drep_rep_col} \
             --out_MAGs_tax_detail {output.m_filter} > {log} 2>&1
         Rscript {Dir_script_metalink}/MAGs_v_quality_filter.cmd.R \
             --in_vMAGs_tax_detail {params.v_tax_tsv} \
@@ -150,7 +158,7 @@ rule pmr_vm_project_02_quality_gate:
         # The .list/.gated.fna are declared outputs and are wiped before every
         # rerun of this rule; the non-declared .shadow copies survive and carry
         # the timestamp of the last genuine set change.
-        awk -F'\t' 'NR==1{{c=0; for(i=1;i<=NF;i++) if($i=="dRep_95_representative") c=i; next}} {{if(c==0) print $1; else if($c!="CheckM_filter" && $c!="") print $c}}' {output.m_filter} | sort -u > {output.m_genome_list}.tmp 2>> {log}
+        awk -F'\t' -v rep_col="{params.drep_rep_col}" 'NR==1{{c=0; for(i=1;i<=NF;i++) if($i==rep_col) c=i; next}} {{if(c==0) print $1; else if($c!="dRep_non_representative" && $c!="") print $c}}' {output.m_filter} | sort -u > {output.m_genome_list}.tmp 2>> {log}
         if [ ! -f {output.m_genome_list}.shadow ]; then _gate_reason="m shadow missing (first run or legacy workdir)";
         elif ! cmp -s {output.m_genome_list}.tmp {output.m_genome_list}.shadow; then _gate_reason="mMAG set changed";
         else _gate_reason=""; fi
@@ -209,7 +217,7 @@ rule pmr_vm_project_02_quality_gate:
 
 rule pmr_vm_project_02_mask_viral:
     input:
-        mk_m = path + 'markers/m-project/01_drep_project_95/{project}.mk',
+        mk_m = pmr_vm_drep_mk,
         m_gated_list = path + 'results/pmr_vm-project/02_quality_gate/{project}.mMAGs_dRep.gated.list',
         v_gated_list = path + 'results/pmr_vm-project/02_quality_gate/{project}.vMAGs_gated.list',
         mk_v10 = expand(path + 'markers/v-sample/10_summary/{sample}.mk', sample=SAMPLE_INDEX),
@@ -221,7 +229,7 @@ rule pmr_vm_project_02_mask_viral:
         fully_viral = path + 'results/pmr_vm-project/02_quality_gate/{project}.fully_viral_contigs.txt',
         mk = path + 'markers/pmr_vm-project/02_quality_gate/{project}.mask_viral.mk',
     params:
-        MAGs_folder = path + 'results/m-project/01_drep_project_95/{project}/dereplicated_genomes/',
+        MAGs_folder = pmr_vm_drep_dir,
         virus_summaries = expand(path + 'results/v-sample/10_summary/{sample}/vMAG_summary_info.tsv', sample=SAMPLE_INDEX),
         summaries_list = path + 'results/pmr_vm-project/02_quality_gate/{project}.virus_summaries.list',
         loci_list = path + 'results/pmr_vm-project/02_quality_gate/{project}.orf_loci.list',

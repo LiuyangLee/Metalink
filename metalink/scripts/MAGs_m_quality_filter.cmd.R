@@ -40,6 +40,7 @@ option_list <- list(
   make_option(c("--MAGs_max_contamination1"), type="double", default=100, help="Maximum contamination threshold (%) for MAGs quality filtering (default: 100)"),
   make_option(c("--MAGs_min_completeness2"), type="double", default=0, help="Minimum completeness threshold (%) for MAGs quality filtering (default: 0)"),
   make_option(c("--MAGs_max_contamination2"), type="double", default=100, help="Maximum contamination threshold (%) for MAGs quality filtering (default: 100)"),
+  make_option(c("--drep_rep_col"), type="character", default="dRep_95_representative", help="Column used to identify dRep_non_representative MAGs (default: dRep_95_representative)"),
   make_option(c("--out_MAGs_tax_detail"), type="character", default=NULL, help="out_MAGs_tax_detail.tsv"),
   make_option(c("--verbose"), action="store_true", default=FALSE, help="print messages")
 )
@@ -51,6 +52,7 @@ MAGs_min_completeness1 <- opt$MAGs_min_completeness1
 MAGs_max_contamination1 <- opt$MAGs_max_contamination1
 MAGs_min_completeness2 <- opt$MAGs_min_completeness2
 MAGs_max_contamination2 <- opt$MAGs_max_contamination2
+drep_rep_col <- opt$drep_rep_col
 out_MAGs_tax_detail <- opt$out_MAGs_tax_detail
 verbose <- opt$verbose
 #################################################################
@@ -82,6 +84,7 @@ cat(paste0('[',format(Sys.time(), "%Y-%m-%d %H:%M:%S"),']'),'Parameter --MAGs_mi
 cat(paste0('[',format(Sys.time(), "%Y-%m-%d %H:%M:%S"),']'),'Parameter --MAGs_max_contamination1:',MAGs_max_contamination1,'\n')
 cat(paste0('[',format(Sys.time(), "%Y-%m-%d %H:%M:%S"),']'),'Parameter --MAGs_min_completeness2:',MAGs_min_completeness2,'\n')
 cat(paste0('[',format(Sys.time(), "%Y-%m-%d %H:%M:%S"),']'),'Parameter --MAGs_max_contamination2:',MAGs_max_contamination2,'\n')
+cat(paste0('[',format(Sys.time(), "%Y-%m-%d %H:%M:%S"),']'),'Parameter --drep_rep_col:',drep_rep_col,'\n')
 ##########################################################################
 ########################     MAG taxononmy     ###########################
 ##########################################################################
@@ -117,16 +120,16 @@ if (quality_method == "checkm2") {
            Contamination2 <= MAGs_max_contamination2)
 }
 
-# MAGs marked "CheckM_filter" have no dRep assignment (excluded from the dRep
+# MAGs marked "dRep_non_representative" have no dRep assignment (excluded from the dRep
 # input upstream); they can never be found in the dereplicated reference, so
 # exclude them from the gate as well.
-if ("dRep_95_representative" %in% colnames(MAG_tax_detail)) {
-  n_checkm_filter <- sum(!is.na(MAG_tax_detail$dRep_95_representative) &
-                         MAG_tax_detail$dRep_95_representative == "CheckM_filter")
-  if (n_checkm_filter > 0) {
-    cat(paste0('[',format(Sys.time(), "%Y-%m-%d %H:%M:%S"),']'),'Excluding',n_checkm_filter,'MAG(s) marked CheckM_filter (no dRep assignment; they are absent from the dereplicated reference)','\n')
+if (drep_rep_col %in% colnames(MAG_tax_detail)) {
+  n_drep_non_representative <- sum(!is.na(MAG_tax_detail[[drep_rep_col]]) &
+                         MAG_tax_detail[[drep_rep_col]] == "dRep_non_representative")
+  if (n_drep_non_representative > 0) {
+    cat(paste0('[',format(Sys.time(), "%Y-%m-%d %H:%M:%S"),']'),'Excluding',n_drep_non_representative,'MAG(s) marked dRep_non_representative (no dRep assignment; they are absent from the dereplicated reference)','\n')
     MAG_tax_detail <- MAG_tax_detail %>%
-      filter(is.na(dRep_95_representative) | dRep_95_representative != "CheckM_filter")
+      filter(is.na(.data[[drep_rep_col]]) | .data[[drep_rep_col]] != "dRep_non_representative")
   }
 }
 

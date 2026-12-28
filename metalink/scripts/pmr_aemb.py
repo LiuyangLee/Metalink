@@ -6,7 +6,6 @@ import csv
 import gzip
 import math
 import os
-import re
 import sys
 from collections import defaultdict
 
@@ -127,19 +126,6 @@ def build_orf_reference(args):
     for path in args.virus_annotation or []:
         for orf_name, scaffold, start, end, strand in parse_virus_annotation(
                 path, contig_from_genome=True):
-            region = re.search(r'\|(?:provirus|vs2region)_(\d+)_(\d+)$', scaffold)
-            if region:
-                region_start, region_end = map(int, region.groups())
-                if region_start < 1 or region_end < region_start:
-                    raise ValueError('Invalid viral region coordinates: {}'.format(scaffold))
-                offset = region_start - 1
-                start, end = start - offset, end - offset
-                if start < 1 or end < start:
-                    raise ValueError(
-                        'ORF coordinates outside viral region: {} {}-{}'.format(
-                            orf_name, start, end
-                        )
-                    )
             add_orf_record(
                 grouped, seen, excluded, scaffold,
                 start, end, orf_name, 'vMAG'

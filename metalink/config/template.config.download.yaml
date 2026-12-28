@@ -30,9 +30,13 @@ Databases:
   - checkm2
   - checkv
   - genomad
+  - gunc
   - vibrant
   - virsorter
   - iphop
+  # Lightweight lineage-only alternative; the full kraken2 archives already
+  # contain these files, so this option is not included in the default list.
+  # - kraken2_lineage
 
 Kraken2_taxonomy_db_size: kraken2_raw
 Kraken2_function_db_size: kraken2_raw

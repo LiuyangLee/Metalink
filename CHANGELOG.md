@@ -1,25 +1,12 @@
-### Metalink 0.5.0
+### Metalink 0.5.5
 
-Release notes for Metalink 0.5.0 (2026-12-21).
+Release notes for Metalink 0.5.5 (2026-12-28).
 
-- **Added flexible single- and multi-sample binning**: All nine supported binners (MetaBAT2, MaxBin2, CONCOCT, MetaBinner, COMEBin, SemiBin2, VAMB, MetaDecoder, MetaCAT) now support single-sample binning (`s-`) and Metalink-adapted multi-sample binning (`m-`). SemiBin2 and VAMB also support their native contig-concatenated multi-sample workflows (`c-`). Binning configurations can be freely combined, with a version-pinned environment for each binner and independent extra arguments for each configuration.
-- **Added AEMB quantification**: Fast `strobealign --aemb` is now a BAM-free alternative to BAM + CoverM for both `base` binning and `pmr` mode. Supported `m-`/`c-` configurations use AEMB by default. `--binning-depth-source bam` retains CoverM filtering and is required by BAM-only binners. All `pmr --mags m/v/vm` branches use AEMB by default for depth estimation, while `--pmr-depth-source bam` preserves the previous mapping/CoverM workflow. Reusable depth tables and automatic cleanup of cross-mapping BAMs reduce redundant computation and storage usage.
-- **Added Binette bin refinement**: Binette is now the default refinement engine and can integrate any number of binning configurations, whereas MetaWRAP accepts at most three. The default minimum MAG quality score is 0 (no QS filter).
-- **Unified gene calling**: Contigs and MAGs now both use Pyrodigal for gene calling.
-- **Updated environments**: Renamed `metalink-main-0.3` to `metalink-main-0.5` and `metalink-checkm2-1.1.0` to `metalink-checkm2-1.1.0-r2`, with Binette included in the latter.
-- **Renamed CLI options**:
-  - `--depth-method` → `--contigs-depth-method`
-  - `--depth-min-read-percent-identity` → `--contigs-depth-min-read-percent-identity`
-  - `--depth-min-read-aligned-length` → `--contigs-depth-min-read-aligned-length`
-  - `--depth-contig-end-exclusion` → `--contigs-depth-contig-end-exclusion`
-  - `--depth-min-contig-length` → `--contigs-depth-min-contig-length`
-  - `--contigs-prodigal-extra-args` → `--contigs-pyrodigal-extra-args`
-  - `--bin-prodigal-threads` → `--bin-pyrodigal-threads`
-  - `--bin-prodigal-extra-args` → `--bin-pyrodigal-extra-args`
-  - `--binning-metawrap-depth-threads` → `--binning-depth-threads`
-  - `--binning-min-read-percent-identity` → `--binning-depth-min-read-percent-identity`
-  - `--binning-contig-end-exclusion` → `--binning-depth-contig-end-exclusion`
-  - `--binning-min-contig-length` → `--binning-depth-min-contig-length`
-  - `--binning-metawrap-extra-args` → `--binning-<id>-extra-args`
-  - `--metawrap-refinement-max-memory-gb` → `--bin-refinement-metawrap-max-memory-gb`
-  - `--metawrap-refinement-extra-args` → `--bin-refinement-metawrap-extra-args`
+- **Added GUNC chimerism detection**: GUNC (progenomes_3) now runs by default. Bins failing GUNC are excluded from downstream MAG analysis. Use `--bin-gunc-skip` to disable. A new `metalink-gunc-1.1.1` conda environment and `metalink download-database --databases gunc` database entry are included.
+- **Added lightweight Kraken2 lineage downloads**: `metalink download-database --databases kraken2_lineage` downloads only the taxonomy and function lineage files.
+- **Fixed bugs in `--gene-depth-source orf` mode**: corrected coordinates for `--virus-identify-method vs_vb|genomad_vs_vb` in `pmr --mags v|vm` with `--pmr-depth-source aemb` and for `--virus-identify-method genomad|genomad_vs_vb` when ORF depth is calculated from BAM.
+- **Default virus identification switched to geNomad**: `--virus-identify-method` now defaults to `genomad` instead of `genomad_vs_vb` for faster runs.
+- **Configurable `pmr` mMAG dereplication level**: `pmr --mags m`/`vm` now accepts `--pmr-drep-ani 95` (default, species-level) or `--pmr-drep-ani 99` (strain-level) to select which project-level dRep ANI representatives are used as the read-mapping reference.
+- **Renamed `CheckM_filter` to `dRep_non_representative`**: genomes that pass CheckM quality control but are not cluster representatives in sample-level dRep are now labeled `dRep_non_representative` in `mMAG_summary_info.tsv`.
+- **`pmr --mags m --skip-level 3` no longer requires the `contig_file` input column**: the input TSV only needs reads and `mMAG_dir` for arbitrary mMAG collections. All `pmr` mMAG branches skip base contig mapping and base CoverM at skip-level 3. `pmr --mags v|vm` branches still require the `contig_file` column for virus identification.
+- **Reusable `aemb` abundance results for `m-semibin2` with `--binning-depth-source aemb`**: Existing `aemb` results for unchanged assembly–read pairs are reused across runs in the same working directory.

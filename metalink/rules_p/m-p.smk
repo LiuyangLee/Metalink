@@ -22,10 +22,9 @@ MAGs_function_classify_method = config["Params_m_sample"]["08_function"]["MAGs_f
 bin_quality_method = config["Params_b_sample"]["06_bin_checkm"].get("quality_method", "checkm2")
 primary_qc_stats_dir = "checkm2_stats" if bin_quality_method == "checkm2" else "checkm_stats"
 
-folder_checks = [
-                path + 'results/',
-                path + 'results/m-project/',
-                ]
+folder_checks = [path + 'results/']
+if RUN_PROJECT_LEVEL or config.get('mode') == 'pmr':
+    folder_checks.append(path + 'results/m-project/')
 for item in folder_checks:
     if not os.path.isdir(item): os.mkdir(item)
 

@@ -31,11 +31,15 @@ if gene_depth_source not in ("orf", "contig"):
 gene_depth_params["gene_depth_source"] = gene_depth_source
 
 # Derive database sub-paths that metalink deliberately leaves out of the
-# generated config (they follow a fixed layout under the base paths; an
-# explicitly configured value always wins).
+# generated config. Explicit paths win; lightweight lineage caches take
+# precedence over the copies bundled with full kraken2 databases.
 _db = config["Directory"]["database"]
-_db.setdefault("taxid_tax_path", os.path.join(_db["kraken2_taxonomy_db"], "taxonomy", "taxid_tax_lineage.tsv.gz"))
-_db.setdefault("taxid_fun_path", os.path.join(_db["kraken2_function_db"], "taxonomy", "taxid_fun_lineage.tsv.gz"))
+_tax_lineage = os.path.join(os.path.dirname(os.path.normpath(_db["kraken2_taxonomy_db"])), "lineage", "taxid_tax_lineage.tsv.gz")
+_fun_lineage = os.path.join(os.path.dirname(os.path.normpath(_db["kraken2_function_db"])), "lineage", "taxid_fun_lineage.tsv.gz")
+_tax_lineage_in_db = os.path.join(_db["kraken2_taxonomy_db"], "taxonomy", "taxid_tax_lineage.tsv.gz")
+_fun_lineage_in_db = os.path.join(_db["kraken2_function_db"], "taxonomy", "taxid_fun_lineage.tsv.gz")
+_db.setdefault("taxid_tax_path", _tax_lineage if os.path.isfile(_tax_lineage) else _tax_lineage_in_db)
+_db.setdefault("taxid_fun_path", _fun_lineage if os.path.isfile(_fun_lineage) else _fun_lineage_in_db)
 _db.setdefault("CAT_taxonomy_db", os.path.join(_db["cat_pack_db"], "cat_pack_gtdb_ncbi_ictv", "db") + "/")
 _db.setdefault("CAT_taxonomy_tax", os.path.join(_db["cat_pack_db"], "cat_pack_gtdb_ncbi_ictv", "tax") + "/")
 _db.setdefault("CAT_taxonomy_virus_db", os.path.join(_db["cat_pack_db"], "cat_pack_ictv", "db") + "/")

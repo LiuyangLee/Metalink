@@ -10,7 +10,7 @@ if pmr_depth_source not in ('aemb', 'bam'):
     raise ValueError("PMR 03_depth.source must be 'aemb' or 'bam', got: {}".format(
         pmr_depth_source))
 pmr_aemb_extra_args = pmr_depth_params.get('aemb_extra_args', '-R 6')
-pmr_aemb_threads = pmr_depth_params.get('aemb_threads', 20)
+pmr_aemb_threads = pmr_depth_params.get('aemb_threads', 8)
 pmr_gene_depth_source = config['Params_b_sample']['09_gene_depth']['gene_depth_source']
 
 _PMR_AEMB_M_REFERENCE = path + 'results/pmr_m-project/03_aemb_reference/{project}.MAGs_dRep.fna'

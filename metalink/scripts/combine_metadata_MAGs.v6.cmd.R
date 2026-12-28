@@ -280,30 +280,36 @@ dRep_representative = dRep_representative %>%
   {dplyr::select(., -any_of(c("dRep_99_cluster","dRep_90_cluster","dRep_95_cluster","score","score_99")))}
 
 ### coverm ###
-Ref_coverm_trimmed_mean = read.csv(in_coverm_trimmed_mean, sep = '\t', quote='', header = T, check.names=FALSE)
-colnames(Ref_coverm_trimmed_mean)=c('ID',	'coverm_abundance')
-n_na_coverm <- sum(is.na(Ref_coverm_trimmed_mean$coverm_abundance))
-if (n_na_coverm > 0) {
-  cat(paste0('[',format(Sys.time(), "%Y-%m-%d %H:%M:%S"),']'),'WARNING:',in_coverm_trimmed_mean,'contains',n_na_coverm,'NA value(s) in coverm_abundance; replaced with 0, please check the upstream data','\n')
-  Ref_coverm_trimmed_mean$coverm_abundance[is.na(Ref_coverm_trimmed_mean$coverm_abundance)] <- 0
+if (is.null(in_coverm_trimmed_mean)) {
+  Ref_coverm_trimmed_mean = dRep_representative %>%
+    select(ID) %>%
+    mutate(coverm_abundance = NA_real_, relative_abundance = NA_real_)
+} else {
+  Ref_coverm_trimmed_mean = read.csv(in_coverm_trimmed_mean, sep = '\t', quote='', header = T, check.names=FALSE)
+  colnames(Ref_coverm_trimmed_mean)=c('ID',	'coverm_abundance')
+  n_na_coverm <- sum(is.na(Ref_coverm_trimmed_mean$coverm_abundance))
+  if (n_na_coverm > 0) {
+    cat(paste0('[',format(Sys.time(), "%Y-%m-%d %H:%M:%S"),']'),'WARNING:',in_coverm_trimmed_mean,'contains',n_na_coverm,'NA value(s) in coverm_abundance; replaced with 0, please check the upstream data','\n')
+    Ref_coverm_trimmed_mean$coverm_abundance[is.na(Ref_coverm_trimmed_mean$coverm_abundance)] <- 0
+  }
+  Ref_coverm_trimmed_mean = Ref_coverm_trimmed_mean %>%
+    {.[!(.$ID %in% 'unmapped'), ]} %>%
+    mutate(coverm_abundance = as.numeric(coverm_abundance)) %>%
+    mutate(
+      total_abundance = sum(coverm_abundance, na.rm = TRUE),
+      relative_abundance = if_else(
+        total_abundance == 0,
+        0,
+        coverm_abundance / total_abundance
+      )
+    ) %>%
+    select(-total_abundance)
 }
-Ref_coverm_trimmed_mean = Ref_coverm_trimmed_mean %>%
-  {.[!(.$ID %in% 'unmapped'), ]} %>%
-  mutate(coverm_abundance = as.numeric(coverm_abundance)) %>%
-  mutate(
-    total_abundance = sum(coverm_abundance, na.rm = TRUE),
-    relative_abundance = if_else(
-      total_abundance == 0,
-      0,
-      coverm_abundance / total_abundance
-    )
-  ) %>%
-  select(-total_abundance)
 
 dRep_coverm_genome = dRep_representative %>%
   {merge(., Ref_coverm_trimmed_mean, by = 'ID', all.x = T)}
-dRep_coverm_genome[is.na(dRep_coverm_genome$dRep_99_representative),"dRep_99_representative"] = "CheckM_filter"
-dRep_coverm_genome[is.na(dRep_coverm_genome$dRep_95_representative),"dRep_95_representative"] = "CheckM_filter"
+dRep_coverm_genome[is.na(dRep_coverm_genome$dRep_99_representative),"dRep_99_representative"] = "dRep_non_representative"
+dRep_coverm_genome[is.na(dRep_coverm_genome$dRep_95_representative),"dRep_95_representative"] = "dRep_non_representative"
 
 Ref_metadata_genome = dRep_coverm_genome %>%
   {merge(., Ref_taxonomy, by = 'ID', all.x = T)} %>%

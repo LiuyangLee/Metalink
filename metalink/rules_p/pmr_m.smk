@@ -58,6 +58,11 @@ def _pmr_m_get_mk(wildcards, rule_type):
 
 pmr_m_get_03_mapping_rule_mk = lambda wc: _pmr_m_get_mk(wc, "mapping")
 
+pmr_m_drep_ani = config["Params_pmr_m_project"]["02_quality_gate"].get("drep_ani", 95)
+pmr_m_drep_suffix = "99" if pmr_m_drep_ani == 99 else "95"
+pmr_m_drep_dir = path + 'results/m-project/01_drep_project_' + pmr_m_drep_suffix + '/{project}/dereplicated_genomes/'
+pmr_m_drep_rep_col = "dRep_" + pmr_m_drep_suffix + "_representative"
+
 rule pmr_m_project_02_quality_gate:
     input:
         m_tax = path + 'results/m-project/04_summary/{project}/mMAG_summary_info.tsv',
@@ -72,7 +77,8 @@ rule pmr_m_project_02_quality_gate:
         MAGs_max_contamination1 = config["Params_pmr_m_project"]["02_quality_gate"]["MAGs_max_contamination1"],
         MAGs_min_completeness2 = config["Params_pmr_m_project"]["02_quality_gate"]["MAGs_min_completeness2"],
         MAGs_max_contamination2 = config["Params_pmr_m_project"]["02_quality_gate"]["MAGs_max_contamination2"],
-        drep_dir = path + 'results/m-project/01_drep_project_95/{project}/dereplicated_genomes/',
+        drep_dir = pmr_m_drep_dir,
+        drep_rep_col = pmr_m_drep_rep_col,
         gated_dir = path + 'results/pmr_m-project/02_quality_gate/{project}.mMAGs_gated',
     conda: config["conda_envs"]["metalink-main"]
     priority: 1
@@ -92,6 +98,7 @@ rule pmr_m_project_02_quality_gate:
             --MAGs_max_contamination1 {params.MAGs_max_contamination1} \
             --MAGs_min_completeness2 {params.MAGs_min_completeness2} \
             --MAGs_max_contamination2 {params.MAGs_max_contamination2} \
+            --drep_rep_col {params.drep_rep_col} \
             --out_MAGs_tax_detail {output.m_filter} > {log} 2>&1
 
         # the gated genome set is sequence-level: rewrite it (and the gated
@@ -100,7 +107,7 @@ rule pmr_m_project_02_quality_gate:
         # is a declared output and is wiped before every rerun of this rule;
         # the non-declared .shadow copy survives and carries the timestamp of
         # the last genuine set change.
-        awk -F'\t' 'NR==1{{c=0; for(i=1;i<=NF;i++) if($i=="dRep_95_representative") c=i; next}} {{if(c==0) print $1; else if($c!="CheckM_filter" && $c!="") print $c}}' {output.m_filter} | sort -u > {output.genome_list}.tmp 2>> {log}
+        awk -F'\t' -v rep_col="{params.drep_rep_col}" 'NR==1{{c=0; for(i=1;i<=NF;i++) if($i==rep_col) c=i; next}} {{if(c==0) print $1; else if($c!="dRep_non_representative" && $c!="") print $c}}' {output.m_filter} | sort -u > {output.genome_list}.tmp 2>> {log}
         if [ ! -d {params.gated_dir} ]; then _gate_reason="gated_dir missing";
         elif [ ! -f {output.genome_list}.shadow ]; then _gate_reason="shadow missing (first run or legacy workdir)";
         elif ! cmp -s {output.genome_list}.tmp {output.genome_list}.shadow; then _gate_reason="genome set changed";
@@ -465,7 +472,7 @@ if pmr_depth_source == 'bam':
         conda: config["conda_envs"]["metalink-main"]
         threads: config["Params_pmr_m_sample"]["03_coverm_contigs"]["threads"]
         params:
-            MAGs_folder = path + 'results/m-project/01_drep_project_95/{project}/dereplicated_genomes/',
+            MAGs_folder = pmr_m_drep_dir,
             method = config["Params_pmr_m_sample"]["03_coverm_contigs"]["method"],
             min_read_percent_identity = config["Params_pmr_m_sample"]["03_coverm_contigs"]["min_read_percent_identity"],
             min_read_aligned_length = config["Params_pmr_m_sample"]["03_coverm_contigs"]["min_read_aligned_length"],

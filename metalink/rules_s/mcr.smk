@@ -22,21 +22,26 @@ gene_depth_source = config["Params_b_sample"]["09_gene_depth"]["gene_depth_sourc
 contigs_taxonomy_classify_method = config["Params_c_sample"]["01_taxonomy"]["contigs_taxonomy_classify_method"]
 contigs_function_classify_method = config["Params_c_sample"]["02_function"]["contigs_function_classify_method"]
 
+reads_function_classify_method = config["Params_mcr_sample"]["04_function"]["reads_function_classify_method"]
+
 folder_checks = [
                 path + 'results/',
                 path + 'results/mcr-sample/',
-                path + 'results/mcr-sample/04_function/',
-                path + 'results/mcr-sample/04_function/emapper/',
-                path + 'results/mcr-sample/04_function/emapper/annotations',
-                path + 'results/mcr-project/',
+                path + 'results/mcr-sample/04_function/'
                 ]
+if reads_function_classify_method == 'emapper':
+    folder_checks.extend([
+        path + 'results/mcr-sample/04_function/emapper/',
+        path + 'results/mcr-sample/04_function/emapper/annotations',
+    ])
+if RUN_PROJECT_LEVEL:
+    folder_checks.append(path + 'results/mcr-project/')
 for item in folder_checks:
     if not os.path.isdir(item): os.mkdir(item)
 
 
 base_sample_mapping_method = config["Params_b_sample"]["03_mapping"]["method"]
 #base_sample_mapping_method=bwamem,bwamem2,strobealign,minibwa
-reads_function_classify_method = config["Params_mcr_sample"]["04_function"]["reads_function_classify_method"]
 #reads_function_classify_method=kraken2,emapper
 def get_mcr_sample_04_function_classify_rule_mk(wildcards):
     if reads_function_classify_method == "kraken2":

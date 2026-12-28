@@ -167,8 +167,8 @@ dRep_representative = dRep_representative %>%
 Ref_metadata = dRep_representative %>%
   {merge(., in_metadata, by = 'ID', all.y = T)}
 
-Ref_metadata[is.na(Ref_metadata$dRep_99_representative),"dRep_99_representative"] = "CheckM_filter"
-Ref_metadata[is.na(Ref_metadata$dRep_95_representative),"dRep_95_representative"] = "CheckM_filter"
+Ref_metadata[is.na(Ref_metadata$dRep_99_representative),"dRep_99_representative"] = "dRep_non_representative"
+Ref_metadata[is.na(Ref_metadata$dRep_95_representative),"dRep_95_representative"] = "dRep_non_representative"
 
 Ref_metadata %>%
   {write.table(., Output,

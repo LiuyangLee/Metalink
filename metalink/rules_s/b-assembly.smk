@@ -21,10 +21,15 @@ folder_checks = [
                 path + 'results/b-sample/03_assembly_filter/',
                 path + 'results/b-sample/03_index/',
                 path + 'results/b-sample/03_mapping/',
-                path + 'results/b-sample/04_bam_summary/',
-                path + 'results/b-sample/07_contigs/',
-                path + 'results/b-project/'
+                path + 'results/b-sample/07_contigs/'
                 ]
+if RUN_PROJECT_LEVEL:
+    folder_checks.append(path + 'results/b-project/')
+if (
+    config.get('mode') in ('b', 'cr', 'vcr', 'mcr', 'vmcr')
+    or (config.get('mode') != 'pmr' and RUN_PROJECT_LEVEL)
+):
+    folder_checks.append(path + 'results/b-sample/04_bam_summary/')
 
 for item in folder_checks:
     if not os.path.isdir(item): os.mkdir(item)

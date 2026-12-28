@@ -3,6 +3,7 @@
 #   v  : p+vMAG+r   -> b(no binning) + v-s + v-p + pmr_v chain
 #   vm : p+vMAG+mMAG+r -> b(binning) + v-s + v-p + m-s/m-p + pmr_vm chain
 _MAGS = config.get('mags', 'm')
+_PMR_SKIP_BASE_MAPPING = config.get('skip_level', 0) >= 3
 _PMR_DEPTH_PREFIX = '03_aemb' if pmr_depth_source == 'aemb' else '03_coverm'
 _PMR_M_MAGS_DEPTH = path + 'results/pmr_m-sample/' + _PMR_DEPTH_PREFIX + '_MAGs/{project}/{sample}.tsv'
 _PMR_M_CONTIGS_DEPTH = path + 'results/pmr_m-sample/' + _PMR_DEPTH_PREFIX + '_contigs/{project}/{sample}.tsv'
@@ -15,8 +16,8 @@ rule pmr_end_target:
         # ---- b-project stats (all mags values) ----
         p_mk_11 =  expand(path + 'results/b-project/01_cat_raw_stats/{project}/01_raw_reads_stats.tsv', project=PROJECT_INDEX) if RUN_PROJECT_LEVEL else [],
         p_mk_12 =  expand(path + 'results/b-project/02_cat_trimmed_stats/{project}/02_clean_reads_stats.tsv', project=PROJECT_INDEX) if RUN_PROJECT_LEVEL else [],
-        p_mk_13 =  expand(path + 'markers/b-project/03_contigs_stats/{project}/03_contigs_stats.mk', project=PROJECT_INDEX) if RUN_PROJECT_LEVEL else [],
-        p_mk_14 =  expand(path + 'results/b-project/04_merge_reads_contigs_stats/{project}/04_reads_contigs_ffn_stats.tsv', project=PROJECT_INDEX) if RUN_PROJECT_LEVEL else [],
+        p_mk_13 =  expand(path + 'markers/b-project/03_contigs_stats/{project}/03_contigs_stats.mk', project=PROJECT_INDEX) if RUN_PROJECT_LEVEL and (not _PMR_SKIP_BASE_MAPPING or _MAGS in ('v', 'vm')) else [],
+        p_mk_14 =  expand(path + 'results/b-project/04_merge_reads_contigs_stats/{project}/04_reads_contigs_ffn_stats.tsv', project=PROJECT_INDEX) if RUN_PROJECT_LEVEL and (not _PMR_SKIP_BASE_MAPPING or _MAGS in ('v', 'vm')) else [],
         # binning-derived b-project stats: only m/vm run the binning chain
         p_mk_15 =  expand(path + 'results/b-project/05_gather_project_bin_checkm_stats/{project}/05_checkm_high_quality_bins.csv', project=PROJECT_INDEX) if RUN_PROJECT_LEVEL and _MAGS in ('m', 'vm') else [],
         # ---- m chain (--mags m): pmr_m-sample / pmr_m-project products ----
@@ -81,7 +82,7 @@ rule pmr_end_target:
         p_m_cat_info = expand(path + 'results/m-project/04_summary/{project}/mMAG_summary_info.tsv', project=PROJECT_INDEX) if RUN_PROJECT_LEVEL and _MAGS == 'vm' else [],
         # ---- keep_intermediate cleanup (conditioned by chain ownership) ----
         # base mapping BAM: only m/vm run binning
-        s_mk_10 = expand(path + 'markers/b-sample/10_delete_metawrap_bam/{sample}.mk', sample=SAMPLE_INDEX) if _MAGS in ('m', 'vm') and not keep_intermediate('bam') else [],
+        s_mk_10 = expand(path + 'markers/b-sample/10_delete_metawrap_bam/{sample}.mk', sample=SAMPLE_INDEX) if _MAGS in ('m', 'vm') and not _PMR_SKIP_BASE_MAPPING and not keep_intermediate('bam') else [],
         # m dRep intermediates: only m/vm run the m chain
         s_mk_12 = expand(path + 'markers/m-sample/12_delete_drep_data/{sample}.mk', sample=SAMPLE_INDEX) if _MAGS in ('m', 'vm') and not keep_intermediate('drep_data') else [],
         p_mk_16 = expand(path + 'markers/m-project/12_delete_drep_data/{project}.mk', project=PROJECT_INDEX) if RUN_PROJECT_LEVEL and _MAGS in ('m', 'vm') and not keep_intermediate('drep_data') else [],
@@ -94,4 +95,5 @@ rule pmr_end_target:
         v_mk_12 = expand(path + 'markers/pmr_v-project/12_delete_bam/{project}/{sample}.mk', project=PROJECT_INDEX, sample=SAMPLE_INDEX) if RUN_PROJECT_LEVEL and _MAGS == 'v' and pmr_depth_source == 'bam' and not keep_intermediate('bam') else [],
         # pmr_vm merged-mapping BAMs: only the vm chain
         vm_mk_12 = expand(path + 'markers/pmr_vm-sample/12_delete_bam/{project}/{sample}.mk', project=PROJECT_INDEX, sample=SAMPLE_INDEX) if _MAGS == 'vm' and pmr_depth_source == 'bam' and not keep_intermediate('bam') else [],
+        s_binning_cleanup = expand(path + 'markers/b-sample/12_delete_binning_intermediate/{sample}.mk', sample=SAMPLE_INDEX) if _MAGS in ('m', 'vm') and not keep_intermediate('binning') else [],
         s_b_mk_03 = expand(path + 'markers/b-sample/03_delete_assembly_intermediate/{sample}.mk', sample=SAMPLE_INDEX) if config.get('skip_level', 0) < 2 and not keep_intermediate('assembly') else [],

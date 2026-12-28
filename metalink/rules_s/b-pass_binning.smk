@@ -15,17 +15,20 @@ kegg_modules_ko_info_path = config["Directory"]["script"]["kegg_modules_ko_info_
 kraken2_taxonomy_db = config["Directory"]["database"]["kraken2_taxonomy_db"]
 bin_quality_method = config["Params_b_sample"]["06_bin_checkm"].get("quality_method", "checkm2")
 primary_qc_stats_dir = "checkm2_stats" if bin_quality_method == "checkm2" else "checkm_stats"
+_PMR_SKIP_BASE_MAPPING = config.get('mode') == 'pmr' and config.get('skip_level', 0) >= 3
 
 folder_checks = [
                 path + 'results/',
                 path + 'results/b-sample/',
-                path + 'results/b-sample/06_bin_checkm/',
                 path + 'results/b-sample/06_bin_checkm2/',
                 path + 'results/b-sample/08_gather_bin_high_quality/',
                 path + 'results/b-sample/08_gather_bin_high_quality/bin_genome_fna_renamed/',
-                path + 'results/b-sample/08_gather_bin_high_quality/' + primary_qc_stats_dir + '/',
-                path + 'results/b-project/'
+                path + 'results/b-sample/08_gather_bin_high_quality/' + primary_qc_stats_dir + '/'
                 ]
+if RUN_PROJECT_LEVEL:
+    folder_checks.append(path + 'results/b-project/')
+if bin_quality_method == 'checkm_checkm2':
+    folder_checks.append(path + 'results/b-sample/06_bin_checkm/')
 
 for item in folder_checks:
     if not os.path.isdir(item): os.mkdir(item)
@@ -41,9 +44,9 @@ rule b_sample_06_bin_checkm:
         config["conda_envs"]["metalink-binning"]
     params:
         quality_method = bin_quality_method,
-        out_path = path + 'results/b-sample/06_bin_checkm/{sample}/',
+        out_path = path + 'results/b-sample/06_bin_checkm/{sample}/' if bin_quality_method == 'checkm_checkm2' else path + 'results/b-sample/06_bin_checkm2/{sample}/',
         checkm2_path = path + 'results/b-sample/06_bin_checkm2/{sample}/',
-        stats = path + 'results/b-sample/06_bin_checkm/{sample}/checkm_bins.Chdb.tsv',
+        stats = path + 'results/b-sample/06_bin_checkm/{sample}/checkm_bins.Chdb.tsv' if bin_quality_method == 'checkm_checkm2' else path + 'results/b-sample/06_bin_checkm2/{sample}/checkm_bins.Chdb.tsv',
         checkm2_env = config["conda_envs"]["metalink-checkm2"],
         checkm2_db = config["Directory"]["database"]["checkm2_db"],
         genometype = 'fa',
@@ -57,8 +60,9 @@ rule b_sample_06_bin_checkm:
         if [ -d "{input.in_path}" ] && [ -n "$(find -L {input.in_path} -maxdepth 1 -type f \( -name '*.fasta' -o -name '*.fa' -o -name '*.fna' \) -print -quit)" ]; then
             echo "Found bins in {input.in_path}, running quality method {params.quality_method}..." > {log}
             rm -rf {params.out_path} {params.checkm2_path} 2>> {log}
-            mkdir -p {params.out_path} {params.checkm2_path} 2>> {log}
+            mkdir -p {params.checkm2_path} 2>> {log}
             if [ "{params.quality_method}" = "checkm_checkm2" ]; then
+                mkdir -p {params.out_path} 2>> {log}
                 checkm lineage_wf -x {params.genometype} {input.in_path} {params.out_path} -t {threads} --pplacer_threads {threads} >> {log} 2>&1
                 checkm qa --tab_table {params.out_path}/lineage.ms {params.out_path} -f {params.stats} -t {threads} -o 2 >> {log} 2>&1
             fi
@@ -71,10 +75,56 @@ rule b_sample_06_bin_checkm:
         touch {output.mk}
         """
 
+if config["Params_b_sample"]["06_bin_gunc"].get("enable", True):
+    rule b_sample_06_bin_gunc:
+        input:
+            mk = path + 'markers/b-sample/06_bin_checkm/{sample}.mk',
+        output:
+            mk = path + 'markers/b-sample/06_bin_gunc/{sample}.mk',
+            report = path + 'results/b-sample/06_bin_gunc/{sample}/GUNC.progenomes_3.maxCSS_level.tsv',
+        threads: config["Params_b_sample"]["06_bin_gunc"]["threads"]
+        conda:
+            config["conda_envs"]["metalink-gunc"]
+        params:
+            input_dir = lambda wildcards: SAMPLE_PATHS[wildcards.sample]["mMAG_dir"],
+            out_dir = path + 'results/b-sample/06_bin_gunc/{sample}/',
+            gunc_db = config["Directory"]["database"]["gunc_db"],
+            extra_args = config["Params_b_sample"]["06_bin_gunc"]["extra_args"],
+            cleanup_gene_calls = not keep_intermediate('binning'),
+        priority: 60
+        log:
+            path + 'logs/b-sample/06_bin_gunc/{sample}.log'
+        benchmark:
+            path + 'benchmarks/b-sample/06_bin_gunc/{sample}.benchmark'
+        shell:
+            r"""
+            if [ -d "{params.input_dir}" ] && [ -n "$(find -L {params.input_dir} -maxdepth 1 -type f \( -name '*.fasta' -o -name '*.fa' -o -name '*.fna' \) -print -quit)" ]; then
+                echo "Running GUNC chimerism detection..." > {log}
+                rm -rf {params.out_dir}
+                mkdir -p {params.out_dir}/tmp
+                gunc run \
+                    --input_dir {params.input_dir} \
+                    --file_suffix .fa \
+                    --db_file {params.gunc_db} \
+                    --out_dir {params.out_dir} \
+                    --temp_dir {params.out_dir}/tmp \
+                    --threads {threads} {params.extra_args} >> {log} 2>&1
+                if [ "{params.cleanup_gene_calls}" = "True" ] && [ -s "{output.report}" ]; then
+                    rm -rf {params.out_dir}/gene_calls
+                fi
+            else
+                echo "No bins found; skipping GUNC." > {log}
+                mkdir -p {params.out_dir}
+                printf 'genome\tn_genes_called\tn_genes_mapped\tn_contigs\ttaxonomic_level\tproportion_genes_retained_in_major_clades\tgenes_retained_index\tclade_separation_score\tcontamination_portion\tn_effective_surplus_clades\tmean_hit_identity\treference_representation_score\tpass.GUNC\n' > {output.report}
+            fi
+            touch {output.mk}
+            """
+
 rule b_sample_08_gather_bin_checkm_stats:
     priority: 60
     input:
         mk_4 = path + 'markers/b-sample/06_bin_checkm/{sample}.mk',
+        gunc_mk = path + 'markers/b-sample/06_bin_gunc/{sample}.mk' if config["Params_b_sample"]["06_bin_gunc"].get("enable", True) else [],
     output:
         tsv = path + 'results/b-sample/08_gather_bin_high_quality/' + primary_qc_stats_dir + '/{sample}.csv',
         report = path + 'results/b-sample/08_gather_bin_high_quality/checkm2_stats/{sample}.quality_report.tsv',
@@ -85,8 +135,11 @@ rule b_sample_08_gather_bin_checkm_stats:
         min_completeness = config["Params_b_sample"]["06_bin_checkm"].get("min_completeness", 50),
         max_contamination = config["Params_b_sample"]["06_bin_checkm"].get("max_contamination", 10),
         min_quality_score = config["Params_b_sample"]["06_bin_checkm"].get("min_quality_score", 0),
-        checkm_stats = path + 'results/b-sample/06_bin_checkm/{sample}/checkm_bins.Chdb.tsv',
+        checkm_stats = path + 'results/b-sample/06_bin_checkm/{sample}/checkm_bins.Chdb.tsv' if bin_quality_method == 'checkm_checkm2' else path + 'results/b-sample/06_bin_checkm2/{sample}/checkm_bins.Chdb.tsv',
         quality_report = path + 'results/b-sample/06_bin_checkm2/{sample}/quality_report.tsv',
+        gunc_report = path + 'results/b-sample/06_bin_gunc/{sample}/GUNC.progenomes_3.maxCSS_level.tsv' if config["Params_b_sample"]["06_bin_gunc"].get("enable", True) else "",
+        gunc_report_arg = "--gunc-report " + path + 'results/b-sample/06_bin_gunc/{sample}/GUNC.progenomes_3.maxCSS_level.tsv' if config["Params_b_sample"]["06_bin_gunc"].get("enable", True) else "",
+        bin_gunc_enable = config["Params_b_sample"]["06_bin_gunc"].get("enable", True),
         checkm2_out = path + 'results/b-sample/08_gather_bin_high_quality/checkm2_stats/{sample}.csv',
         bin_high_quality = path + 'results/b-sample/08_gather_bin_high_quality/bin_genome_fna_raw/{sample}/',
         bin_high_quality_renamed = path + 'results/b-sample/08_gather_bin_high_quality/bin_genome_fna_renamed/{sample}/',
@@ -99,15 +152,15 @@ rule b_sample_08_gather_bin_checkm_stats:
         path + 'benchmarks/b-sample/08_gather_bin_high_quality/checkm_stats/{sample}.gather_bin_checkm_tsv.benchmark'
     shell:
         """
-        echo "[gather_bin_quality PARAMS] method={params.quality_method}, min_completeness={params.min_completeness}, max_contamination={params.max_contamination}, min_quality_score={params.min_quality_score}" > {log}
+        echo "[gather_bin_quality PARAMS] method={params.quality_method}, min_completeness={params.min_completeness}, max_contamination={params.max_contamination}, min_quality_score={params.min_quality_score}, bin_gunc_enable={params.bin_gunc_enable}" > {log}
         if [ -d "{params.bin_high_quality}" ];then rm -r {params.bin_high_quality};fi
         if [ -d "{params.bin_high_quality_renamed}" ];then rm -r {params.bin_high_quality_renamed};fi
         mkdir -p {params.bin_high_quality} {params.bin_high_quality_renamed}
         if [ "{params.quality_method}" = "checkm2" ] && [ -s "{params.quality_report}" ]; then
-            python {Dir_script_metalink}/gather_bins_checkm2.py {params.sample} {params.quality_report} {params.input_bin_dir} {params.bin_high_quality} {params.bin_high_quality_renamed} {output.tsv} {output.report} {params.min_completeness} {params.max_contamination} {params.min_quality_score} --no-add-name >> {log} 2>&1
+            python {Dir_script_metalink}/gather_bins_checkm2.py {params.sample} {params.quality_report} {params.input_bin_dir} {params.bin_high_quality} {params.bin_high_quality_renamed} {output.tsv} {output.report} {params.min_completeness} {params.max_contamination} {params.min_quality_score} --no-add-name {params.gunc_report_arg} --gunc-enable {params.bin_gunc_enable} >> {log} 2>&1
         elif [ "{params.quality_method}" = "checkm_checkm2" ] && [ -s "{params.checkm_stats}" ] && [ -s "{params.quality_report}" ]; then
-            python {Dir_script_metalink}/gather_bins_checkm.py {params.sample} {params.checkm_stats} {params.input_bin_dir} {params.bin_high_quality} {params.bin_high_quality_renamed} {output.tsv} {params.min_completeness} {params.max_contamination} {params.min_quality_score} --no-add-name >> {log} 2>&1
-            python {Dir_script_metalink}/gather_bins_checkm2.py {params.sample} {params.quality_report} {params.input_bin_dir} {params.bin_high_quality} {params.bin_high_quality_renamed} {params.checkm2_out} {output.report} {params.min_completeness} {params.max_contamination} {params.min_quality_score} {output.tsv} --no-add-name >> {log} 2>&1
+            python {Dir_script_metalink}/gather_bins_checkm.py {params.sample} {params.checkm_stats} {params.input_bin_dir} {params.bin_high_quality} {params.bin_high_quality_renamed} {output.tsv} {params.min_completeness} {params.max_contamination} {params.min_quality_score} --no-add-name {params.gunc_report_arg} --gunc-enable {params.bin_gunc_enable} >> {log} 2>&1
+            python {Dir_script_metalink}/gather_bins_checkm2.py {params.sample} {params.quality_report} {params.input_bin_dir} {params.bin_high_quality} {params.bin_high_quality_renamed} {params.checkm2_out} {output.report} {params.min_completeness} {params.max_contamination} {params.min_quality_score} {output.tsv} --no-add-name {params.gunc_report_arg} --gunc-enable {params.bin_gunc_enable} >> {log} 2>&1
         else
             echo "Required quality output is missing for method {params.quality_method}" >> {log}
             touch {output.tsv}
@@ -177,7 +230,7 @@ rule b_sample_08_bin_pyrodigal:
         touch {output.mk}
         """
 
-if config["Params_b_sample"]["09_gene_depth"]["gene_depth_source"] == "orf":
+if config["Params_b_sample"]["09_gene_depth"]["gene_depth_source"] == "orf" and not _PMR_SKIP_BASE_MAPPING:
     rule b_sample_08_bin_orf_depth:
         input:
             bam = path + 'results/b-sample/03_mapping/s/' + base_sample_mapping_method + '/{sample}.bam',
@@ -255,4 +308,49 @@ rule b_project_08_MAG_quality_summary:
             --input_dir {params.in_dir} \
             --out_tsv {output.tsv} \
             --out_pdf {output.pdf} > {log} 2>&1
+        """
+
+
+rule b_sample_12_delete_binning_intermediate:
+    input:
+        mk = path + 'markers/b-sample/08_bin_prodigal/{sample}.mk',
+    output:
+        mk = path + 'markers/b-sample/12_delete_binning_intermediate/{sample}.mk'
+    threads: 1
+    priority: 100
+    params:
+        binning = path + 'results/b-sample/05_binning/',
+        sample = '{sample}',
+        group = lambda wildcards: BINNING_GROUP_BY_SAMPLE[wildcards.sample],
+        metawrap_work = path + 'results/b-sample/06_metawrap_bin_refinement/{sample}/work_files/',
+        binette_work = path + 'results/b-sample/06_binette_bin_refinement/{sample}/{sample}_work/',
+        checkm = path + 'results/b-sample/06_bin_checkm/{sample}/',
+        checkm2 = path + 'results/b-sample/06_bin_checkm2/{sample}/',
+        gunc = path + 'results/b-sample/06_bin_gunc/{sample}/',
+    log:
+        path + 'logs/b-sample/12_delete_binning_intermediate/{sample}.log'
+    benchmark:
+        path + 'benchmarks/b-sample/12_delete_binning_intermediate/{sample}.benchmark'
+    shell:
+        r"""
+        {{
+        for sample_dir in {params.binning}/s-*/{params.sample} {params.binning}/m-*/{params.group}/{params.sample}; do
+            if [ -d "$sample_dir" ]; then
+                find "$sample_dir" -type d \( -name '*_work' -o -name tmp \) -prune -exec rm -rf {{}} +
+            fi
+        done
+        rm -rf {params.metawrap_work}
+        rm -rf {params.gunc}/tmp {params.gunc}/diamond_output {params.gunc}/gene_calls
+        if [ -d "{params.checkm}" ]; then
+            find {params.checkm} -mindepth 1 -maxdepth 1 ! -name checkm_bins.Chdb.tsv -exec rm -rf {{}} +
+        fi
+        if [ -d "{params.checkm2}" ]; then
+            find {params.checkm2} -mindepth 1 -maxdepth 1 ! -name quality_report.tsv -exec rm -rf {{}} +
+        fi
+        if [ -d "{params.binette_work}" ]; then
+            find {params.binette_work} -mindepth 1 -maxdepth 1 ! -name binette -exec rm -rf {{}} +
+            rm -rf {params.binette_work}/binette/temporary_files
+        fi
+        touch {output.mk}
+        }} > {log} 2>&1
         """

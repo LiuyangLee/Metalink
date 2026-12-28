@@ -280,6 +280,23 @@ def _validate_pmr_iphop_custom_mags_dir(config, mags):
         )
 
 
+def _validate_pmr_drep_ani(config, mags):
+    """pmr --mags m/vm: drep_ani selects which project-level dRep ANI level
+    supplies the mapping reference; only 95 or 99 are meaningful."""
+    if mags not in ('m', 'vm'):
+        return
+    key = ['Params_pmr_{}_project'.format(mags), '02_quality_gate', 'drep_ani']
+    ani = _get_nested(config, key, 95)
+    try:
+        ani = int(ani)
+    except (TypeError, ValueError):
+        raise ValueError("--pmr-drep-ani must be 95 or 99; got: {!r}".format(ani))
+    if ani not in (95, 99):
+        raise ValueError("--pmr-drep-ani must be 95 or 99; got: {}".format(ani))
+    section = config.setdefault(key[0], {}).setdefault(key[1], {})
+    section[key[2]] = ani
+
+
 def _validate_bracken_level(config, mode):
     """r mode only: bracken_level must be one of D/P/C/O/F/G/S; an invalid
     value would silently skip bracken for every sample."""
@@ -956,7 +973,8 @@ def _compact_yaml(filepath):
 #   0: input raw reads (trim + assembly + binning)
 #   1: input clean reads (pass trim)
 #   2: input clean reads and contigs (pass trim and assembly)
-#   3: input clean reads, contigs and mMAGs (pass trim, assembly, and binning)
+#   3: input clean reads and mMAGs (pass trim, assembly, and binning); contigs
+#      remain required where downstream contig/virus analysis needs them
 WORKFLOW_MAP = {
     0: {
         'b':    ['b-trim.smk', 'b-assembly.smk', 'b-binning.smk'],
@@ -1014,7 +1032,7 @@ WORKFLOW_MAP = {
         'm':    ['b-pass_trim.smk', 'b-pass_assembly.smk', 'b-pass_binning.smk', 'm-s.smk', 'm-p.smk', 'm.mtf.smk'],
         'mc':   ['b-pass_trim.smk', 'b-pass_assembly.smk', 'b-pass_binning.smk', 'm-s.smk', 'c.base.smk', 'mc.smk'],
         'mcr':  ['b-pass_trim.smk', 'b-pass_assembly.smk', 'b-pass_binning.smk', 'm-s.smk', 'c.base.smk', 'mcr.smk'],
-        'pmr':  ['b-pass_trim.smk', 'b-pass_assembly.smk', 'b-pass_binning.smk', 'm-s.smk', 'm-p.smk', 'pmr_m.smk'],
+        'pmr':  ['b-pass_trim.smk', 'b-pass_binning.smk', 'm-s.smk', 'm-p.smk', 'pmr_m.smk'],
         'v':    ['b-pass_trim.smk', 'b-pass_assembly.smk', 'v-s.smk', 'v-p.smk'],
         'vc':   ['b-pass_trim.smk', 'b-pass_assembly.smk', 'v-s.smk', 'c.base.smk', 'vc.smk'],
         'vcr':  ['b-pass_trim.smk', 'b-pass_assembly.smk', 'v-s.smk', 'c.base.smk', 'vcr.smk'],
@@ -1028,7 +1046,7 @@ _SINGLE_LIKE_READ_TYPES = {'single', 'single-rna', 'pacbio-raw', 'pacbio-corr', 
                            'nano-raw', 'nano-corr', 'nano-hq'}
 
 
-# pmr --mags v: vMAG chain has no base binning, so skip_level 3 == 2.
+# pmr --mags v: vMAG identification uses contigs but never runs base binning.
 _PMR_V_SMKS = {
     0: ['b-trim.smk', 'b-assembly.smk', 'v-s.smk', 'v-p.smk', 'pmr_v.smk'],
     1: ['b-pass_trim.smk', 'b-assembly.smk', 'v-s.smk', 'v-p.smk', 'pmr_v.smk'],
@@ -1055,6 +1073,7 @@ _PMR_MAGS_TEMPLATE = {'m': 'pmr_m', 'v': 'pmr_v', 'vm': 'pmr_vm'}
 _PMR_M_TYPE_OPTIONS = (
     'mmags_min_completeness1', 'mmags_max_contamination1',
     'mmags_min_completeness2', 'mmags_max_contamination2',
+    'pmr_drep_ani',
 )
 _PMR_V_TYPE_OPTIONS = ('vmags_checkv_quality',)
 
@@ -1322,14 +1341,15 @@ def make_config(mode, input_tsv, threads, cli_overrides, config_f, db_dir=None,
 
     # keep_intermediate is a per-category dict in the template; fall back to
     # the built-in defaults if a (legacy) config made it a bool or scalar.
-    _KI_DEFAULTS = {'bam': True, 'multi_bam': False, 'drep_data': False, 'vs2_iter0': False, 'assembly': False}
+    _KI_DEFAULTS = {'bam': True, 'multi_bam': False, 'drep_data': False, 'vs2_iter0': False, 'assembly': False, 'binning': False}
     _ki = cfg.get('keep_intermediate')
     cfg['keep_intermediate'] = dict(_ki) if isinstance(_ki, dict) else dict(_KI_DEFAULTS)
     for _flag, _cat in (('delete_bam', 'bam'),
                         ('keep_multi_bam', 'multi_bam'),
                         ('keep_drep_data', 'drep_data'),
                         ('keep_vs2_iter0', 'vs2_iter0'),
-                        ('keep_assembly_intermediate', 'assembly')):
+                        ('keep_assembly_intermediate', 'assembly'),
+                        ('keep_binning_intermediate', 'binning')):
         if cli_overrides.get(_flag, False):
             cfg['keep_intermediate'][_cat] = _flag.startswith('keep_')
         _log_config_source(_flag, '--' + _flag.replace('_', '-'),
@@ -1372,6 +1392,9 @@ def make_config(mode, input_tsv, threads, cli_overrides, config_f, db_dir=None,
     if _ktj is not None:
         cfg['kraken2_taxonomy_jobs'] = int(_ktj)
         _log_config_source('kraken2_taxonomy_jobs', '--kraken2-taxonomy-jobs', 'kraken2_taxonomy_jobs', _ktj)
+
+    if cli_overrides.get('bin_gunc_skip'):
+        cli_overrides['bin_gunc_enable'] = False
 
     for opt_name, (yaml_path, default, *_ ) in PARAMS_HELP[mode].items():
         user_val = cli_overrides.get(opt_name)
@@ -1435,6 +1458,7 @@ def make_config(mode, input_tsv, threads, cli_overrides, config_f, db_dir=None,
     # Enforce parameter compatibility before writing the config file.
     if mode == 'pmr':
         _validate_pmr_iphop_custom_mags_dir(cfg, mags)
+        _validate_pmr_drep_ani(cfg, mags)
     _validate_cami_gtdbtk_compatibility(cfg, mode)
 
     with open(config_f, 'w') as f:
@@ -1610,6 +1634,15 @@ PARAMS_HELP = {
         'bin_min_quality_score': (
             ['Params_b_sample', '06_bin_checkm', 'min_quality_score'], 0, float,
             '06_bin_checkm or 06_bin_checkm2: Minimum quality score for bin filtering (default: 0, no QS filtering; set 50 for QS>=50), QS = completeness - 5*contamination.'),
+        'bin_gunc_enable': (
+            ['Params_b_sample', '06_bin_gunc', 'enable'], True, bool,
+            '06_bin_gunc:'),
+        'bin_gunc_threads': (
+            ['Params_b_sample', '06_bin_gunc', 'threads'], 8, int,
+            '06_bin_gunc: Threads for GUNC run.'),
+        'bin_gunc_extra_args': (
+            ['Params_b_sample', '06_bin_gunc', 'extra_args'], '', str,
+            '06_bin_gunc: Extra arguments forwarded to GUNC run (e.g., "--sensitive --detailed_output").'),
         'contigs_depth_sample_threads': (
             ['Params_b_sample', '07_contigs_depth', 'threads'], 8, int,
             '07_contigs_depth: Threads.'),
@@ -2800,6 +2833,15 @@ PARAMS_HELP = {
         'bin_min_quality_score': (
             ['Params_b_sample', '06_bin_checkm', 'min_quality_score'], 0, float,
             '06_bin_checkm or 06_bin_checkm2: Minimum quality score for bin filtering (default: 0, no QS filtering; set 50 for QS>=50), QS = completeness - 5*contamination.'),
+        'bin_gunc_enable': (
+            ['Params_b_sample', '06_bin_gunc', 'enable'], True, bool,
+            '06_bin_gunc:'),
+        'bin_gunc_threads': (
+            ['Params_b_sample', '06_bin_gunc', 'threads'], 8, int,
+            '06_bin_gunc: Threads for GUNC run.'),
+        'bin_gunc_extra_args': (
+            ['Params_b_sample', '06_bin_gunc', 'extra_args'], '', str,
+            '06_bin_gunc: Extra arguments forwarded to GUNC run (e.g., "--sensitive --detailed_output").'),
         'contigs_depth_sample_threads': (
             ['Params_b_sample', '07_contigs_depth', 'threads'], 8, int,
             '07_contigs_depth: Threads.'),
@@ -3291,6 +3333,15 @@ PARAMS_HELP = {
         'bin_min_quality_score': (
             ['Params_b_sample', '06_bin_checkm', 'min_quality_score'], 0, float,
             '06_bin_checkm or 06_bin_checkm2: Minimum quality score for bin filtering (default: 0, no QS filtering; set 50 for QS>=50), QS = completeness - 5*contamination.'),
+        'bin_gunc_enable': (
+            ['Params_b_sample', '06_bin_gunc', 'enable'], True, bool,
+            '06_bin_gunc:'),
+        'bin_gunc_threads': (
+            ['Params_b_sample', '06_bin_gunc', 'threads'], 8, int,
+            '06_bin_gunc: Threads for GUNC run.'),
+        'bin_gunc_extra_args': (
+            ['Params_b_sample', '06_bin_gunc', 'extra_args'], '', str,
+            '06_bin_gunc: Extra arguments forwarded to GUNC run (e.g., "--sensitive --detailed_output").'),
         'contigs_depth_sample_threads': (
             ['Params_b_sample', '07_contigs_depth', 'threads'], 8, int,
             '07_contigs_depth: Threads.'),
@@ -3817,6 +3868,15 @@ PARAMS_HELP = {
         'bin_min_quality_score': (
             ['Params_b_sample', '06_bin_checkm', 'min_quality_score'], 0, float,
             '06_bin_checkm or 06_bin_checkm2: Minimum quality score for bin filtering (default: 0, no QS filtering; set 50 for QS>=50), QS = completeness - 5*contamination.'),
+        'bin_gunc_enable': (
+            ['Params_b_sample', '06_bin_gunc', 'enable'], True, bool,
+            '06_bin_gunc:'),
+        'bin_gunc_threads': (
+            ['Params_b_sample', '06_bin_gunc', 'threads'], 8, int,
+            '06_bin_gunc: Threads for GUNC run.'),
+        'bin_gunc_extra_args': (
+            ['Params_b_sample', '06_bin_gunc', 'extra_args'], '', str,
+            '06_bin_gunc: Extra arguments forwarded to GUNC run (e.g., "--sensitive --detailed_output").'),
         'contigs_depth_sample_threads': (
             ['Params_b_sample', '07_contigs_depth', 'threads'], 8, int,
             '07_contigs_depth: Threads.'),
@@ -4426,6 +4486,15 @@ PARAMS_HELP = {
         'bin_min_quality_score': (
             ['Params_b_sample', '06_bin_checkm', 'min_quality_score'], 0, float,
             '06_bin_checkm or 06_bin_checkm2: Minimum quality score for bin filtering (default: 0, no QS filtering; set 50 for QS>=50), QS = completeness - 5*contamination.'),
+        'bin_gunc_enable': (
+            ['Params_b_sample', '06_bin_gunc', 'enable'], True, bool,
+            '06_bin_gunc:'),
+        'bin_gunc_threads': (
+            ['Params_b_sample', '06_bin_gunc', 'threads'], 8, int,
+            '06_bin_gunc: Threads for GUNC run.'),
+        'bin_gunc_extra_args': (
+            ['Params_b_sample', '06_bin_gunc', 'extra_args'], '', str,
+            '06_bin_gunc: Extra arguments forwarded to GUNC run (e.g., "--sensitive --detailed_output").'),
         'contigs_depth_sample_threads': (
             ['Params_b_sample', '07_contigs_depth', 'threads'], 8, int,
             '07_contigs_depth: Threads.'),
@@ -4632,7 +4701,7 @@ PARAMS_HELP = {
             ['Params_m_project', '01_drep_project_95', 'extra_args'], '', str,
             '01_drep_project_95: Extra arguments forwarded to dRep dereplicate (e.g., "--completeness_weight 1 --contamination_weight 5").'),
         'virus_identify_method': (
-            ['Params_v_sample', '01_virus_identify', 'identify_method'], 'genomad_vs_vb', str,
+            ['Params_v_sample', '01_virus_identify', 'identify_method'], 'genomad', str,
             '\b\n01_virus_identify: Virus identification method, should be one of the [genomad/vs_vb/genomad_vs_vb].\n'
             'genomad: Use geNomad;\n'
             'vs_vb: Use VirSorter2 and CheckV, then use VIBRANT to check the low quality viruses from VirSorter2;\n'
@@ -4777,7 +4846,7 @@ PARAMS_HELP = {
             ['Params_pmr_{mags}_sample', '03_depth', 'aemb_extra_args'], '-R 6', str,
             '03_depth: Extra arguments for strobealign --aemb; only effective with --pmr-depth-source aemb.'),
         'pmr_aemb_threads': (
-            ['Params_pmr_{mags}_sample', '03_depth', 'aemb_threads'], 20, int,
+            ['Params_pmr_{mags}_sample', '03_depth', 'aemb_threads'], 8, int,
             '03_depth: Threads for PMR strobealign --aemb jobs; BAM mapping uses --pmr-mapping-threads.'),
         'pmr_mapping_threads': (
             ['Params_pmr_{mags}_sample', '03_mapping', 'threads'], 20, int,
@@ -4862,6 +4931,11 @@ PARAMS_HELP = {
             '\b\n02_quality_gate: Minimum CheckV quality tier for vMAG quality filtering, using one of\n'
             '[Complete/High-quality/Medium-quality/Low-quality/Not-determined].\n'
             'vMAGs below the given tier are removed (MAGs_v_quality_filter.cmd.R). Only applies to --mags v/vm.'
+        ),
+        'pmr_drep_ani': (
+            ['Params_pmr_{mags}_project', '02_quality_gate', 'drep_ani'], 95, int,
+            '\b\n02_quality_gate: ANI level of project-level dRep mMAG representatives used as the pmr mapping reference [95/99].\n'
+            '95 = species-level dereplication (default); 99 = strain-level dereplication. Only applies to --mags m/vm.'
         ),
         'merge_multiple_ko_handling_mode': (
             ['Params_pmr_{mags}_sample', '05_merge_tax_fun_depth', 'KO_mode'], 'ignore_multiple_KOs', str,
@@ -5120,7 +5194,7 @@ PARAMS_HELP = {
             ['Params_b_project', '04_merge_reads_contigs_stats', 'threads'], 4, int,
             '04_merge_reads_contigs_stats: Threads.'),
         'virus_identify_method': (
-            ['Params_v_sample', '01_virus_identify', 'identify_method'], 'genomad_vs_vb', str,
+            ['Params_v_sample', '01_virus_identify', 'identify_method'], 'genomad', str,
             '\b\n01_virus_identify: Virus identification method, should be one of the [genomad/vs_vb/genomad_vs_vb].\n'
             'genomad: Use geNomad;\n'
             'vs_vb: Use VirSorter2 and CheckV, then use VIBRANT to check the low quality viruses from VirSorter2;\n'
@@ -5400,6 +5474,15 @@ PARAMS_HELP = {
         'bin_min_quality_score': (
             ['Params_b_sample', '06_bin_checkm', 'min_quality_score'], 0, float,
             '06_bin_checkm or 06_bin_checkm2: Minimum quality score for bin filtering (default: 0, no QS filtering; set 50 for QS>=50), QS = completeness - 5*contamination.'),
+        'bin_gunc_enable': (
+            ['Params_b_sample', '06_bin_gunc', 'enable'], True, bool,
+            '06_bin_gunc:'),
+        'bin_gunc_threads': (
+            ['Params_b_sample', '06_bin_gunc', 'threads'], 8, int,
+            '06_bin_gunc: Threads for GUNC run.'),
+        'bin_gunc_extra_args': (
+            ['Params_b_sample', '06_bin_gunc', 'extra_args'], '', str,
+            '06_bin_gunc: Extra arguments forwarded to GUNC run (e.g., "--sensitive --detailed_output").'),
         'contigs_depth_sample_threads': (
             ['Params_b_sample', '07_contigs_depth', 'threads'], 8, int,
             '07_contigs_depth: Threads.'),
@@ -5461,7 +5544,7 @@ PARAMS_HELP = {
             ['Params_b_project', '05_gather_project_bin_checkm_stats', 'threads'], 4, int,
             '05_gather_project_bin_checkm_stats: Threads.'),
         'virus_identify_method': (
-            ['Params_v_sample', '01_virus_identify', 'identify_method'], 'genomad_vs_vb', str,
+            ['Params_v_sample', '01_virus_identify', 'identify_method'], 'genomad', str,
             '\b\n01_virus_identify: Virus identification method, should be one of the [genomad/vs_vb/genomad_vs_vb].\n'
             'genomad: Use geNomad;\n'
             'vs_vb: Use VirSorter2 and CheckV, then use VIBRANT to check the low quality viruses from VirSorter2;\n'
@@ -6111,7 +6194,7 @@ PARAMS_HELP = {
             ['Params_b_project', '04_merge_reads_contigs_stats', 'threads'], 4, int,
             '04_merge_reads_contigs_stats: Threads.'),
         'virus_identify_method': (
-            ['Params_v_sample', '01_virus_identify', 'identify_method'], 'genomad_vs_vb', str,
+            ['Params_v_sample', '01_virus_identify', 'identify_method'], 'genomad', str,
             '\b\n01_virus_identify: Virus identification method, should be one of the [genomad/vs_vb/genomad_vs_vb].\n'
             'genomad: Use geNomad;\n'
             'vs_vb: Use VirSorter2 and CheckV, then use VIBRANT to check the low quality viruses from VirSorter2;\n'
@@ -6551,7 +6634,7 @@ PARAMS_HELP = {
             ['Params_b_project', '04_merge_reads_contigs_stats', 'threads'], 4, int,
             '04_merge_reads_contigs_stats: Threads.'),
         'virus_identify_method': (
-            ['Params_v_sample', '01_virus_identify', 'identify_method'], 'genomad_vs_vb', str,
+            ['Params_v_sample', '01_virus_identify', 'identify_method'], 'genomad', str,
             '\b\n01_virus_identify: Virus identification method, should be one of the [genomad/vs_vb/genomad_vs_vb].\n'
             'genomad: Use geNomad;\n'
             'vs_vb: Use VirSorter2 and CheckV, then use VIBRANT to check the low quality viruses from VirSorter2;\n'
@@ -7081,6 +7164,15 @@ PARAMS_HELP = {
         'bin_min_quality_score': (
             ['Params_b_sample', '06_bin_checkm', 'min_quality_score'], 0, float,
             '06_bin_checkm or 06_bin_checkm2: Minimum quality score for bin filtering (default: 0, no QS filtering; set 50 for QS>=50), QS = completeness - 5*contamination.'),
+        'bin_gunc_enable': (
+            ['Params_b_sample', '06_bin_gunc', 'enable'], True, bool,
+            '06_bin_gunc:'),
+        'bin_gunc_threads': (
+            ['Params_b_sample', '06_bin_gunc', 'threads'], 8, int,
+            '06_bin_gunc: Threads for GUNC run.'),
+        'bin_gunc_extra_args': (
+            ['Params_b_sample', '06_bin_gunc', 'extra_args'], '', str,
+            '06_bin_gunc: Extra arguments forwarded to GUNC run (e.g., "--sensitive --detailed_output").'),
         'contigs_depth_sample_threads': (
             ['Params_b_sample', '07_contigs_depth', 'threads'], 8, int,
             '07_contigs_depth: Threads.'),
@@ -7142,7 +7234,7 @@ PARAMS_HELP = {
             ['Params_b_project', '05_gather_project_bin_checkm_stats', 'threads'], 4, int,
             '05_gather_project_bin_checkm_stats: Threads.'),
         'virus_identify_method': (
-            ['Params_v_sample', '01_virus_identify', 'identify_method'], 'genomad_vs_vb', str,
+            ['Params_v_sample', '01_virus_identify', 'identify_method'], 'genomad', str,
             '\b\n01_virus_identify: Virus identification method, should be one of the [genomad/vs_vb/genomad_vs_vb].\n'
             'genomad: Use geNomad;\n'
             'vs_vb: Use VirSorter2 and CheckV, then use VIBRANT to check the low quality viruses from VirSorter2;\n'
@@ -7720,6 +7812,15 @@ PARAMS_HELP = {
         'bin_min_quality_score': (
             ['Params_b_sample', '06_bin_checkm', 'min_quality_score'], 0, float,
             '06_bin_checkm or 06_bin_checkm2: Minimum quality score for bin filtering (default: 0, no QS filtering; set 50 for QS>=50), QS = completeness - 5*contamination.'),
+        'bin_gunc_enable': (
+            ['Params_b_sample', '06_bin_gunc', 'enable'], True, bool,
+            '06_bin_gunc:'),
+        'bin_gunc_threads': (
+            ['Params_b_sample', '06_bin_gunc', 'threads'], 8, int,
+            '06_bin_gunc: Threads for GUNC run.'),
+        'bin_gunc_extra_args': (
+            ['Params_b_sample', '06_bin_gunc', 'extra_args'], '', str,
+            '06_bin_gunc: Extra arguments forwarded to GUNC run (e.g., "--sensitive --detailed_output").'),
         'contigs_depth_sample_threads': (
             ['Params_b_sample', '07_contigs_depth', 'threads'], 8, int,
             '07_contigs_depth: Threads.'),
@@ -7781,7 +7882,7 @@ PARAMS_HELP = {
             ['Params_b_project', '05_gather_project_bin_checkm_stats', 'threads'], 4, int,
             '05_gather_project_bin_checkm_stats: Threads.'),
         'virus_identify_method': (
-            ['Params_v_sample', '01_virus_identify', 'identify_method'], 'genomad_vs_vb', str,
+            ['Params_v_sample', '01_virus_identify', 'identify_method'], 'genomad', str,
             '\b\n01_virus_identify: Virus identification method, should be one of the [genomad/vs_vb/genomad_vs_vb].\n'
             'genomad: Use geNomad;\n'
             'vs_vb: Use VirSorter2 and CheckV, then use VIBRANT to check the low quality viruses from VirSorter2;\n'
@@ -8350,11 +8451,13 @@ def exec_workflow_with_existing_config(mode, config_f, jobs, verbose, silent,
             )
     if _fill_missing_config_values(config, _load_mode_config_defaults(mode, _mags)):
         overridden = True
+    if kwargs.get('bin_gunc_skip'):
+        kwargs['bin_gunc_enable'] = False
     for opt_name, (yaml_path, default, typ, help_txt) in PARAMS_HELP[mode].items():
         user_val = kwargs.get(opt_name)
         if user_val is None:
             continue
-        if typ == bool and not user_val:
+        if typ == bool and not user_val and opt_name != 'bin_gunc_enable':
             continue  # bool flag=False treated as not provided
         option_name = f"--{opt_name.replace('_', '-')}"
         if mode == 'pmr':
@@ -8388,12 +8491,13 @@ def exec_workflow_with_existing_config(mode, config_f, jobs, verbose, silent,
             logging.info(f"Setting config name_project to {config['name_project']!r} (from CLI --project-name)")
     _ki = config.get('keep_intermediate')
     config['keep_intermediate'] = dict(_ki) if isinstance(_ki, dict) else \
-        {'bam': True, 'multi_bam': False, 'drep_data': False, 'vs2_iter0': False, 'assembly': False}
+        {'bam': True, 'multi_bam': False, 'drep_data': False, 'vs2_iter0': False, 'assembly': False, 'binning': False}
     for _flag, _cat in (('delete_bam', 'bam'),
                         ('keep_multi_bam', 'multi_bam'),
                         ('keep_drep_data', 'drep_data'),
                         ('keep_vs2_iter0', 'vs2_iter0'),
-                        ('keep_assembly_intermediate', 'assembly')):
+                        ('keep_assembly_intermediate', 'assembly'),
+                        ('keep_binning_intermediate', 'binning')):
         if kwargs.get(_flag, False):
             config['keep_intermediate'][_cat] = _flag.startswith('keep_')
             overridden = True
@@ -8424,6 +8528,7 @@ def exec_workflow_with_existing_config(mode, config_f, jobs, verbose, silent,
         if _migrate_pmr_quality_gate(config, _mags):
             overridden = True
         _validate_pmr_iphop_custom_mags_dir(config, _mags)
+        _validate_pmr_drep_ani(config, _mags)
     if _validate_cami_gtdbtk_compatibility(config, mode):
         overridden = True
 
@@ -8525,7 +8630,14 @@ def add_mode_options(mode):
                     help_txt += ('\nWith a reduced kraken2 database (e.g. kraken2_16GB), generated '
                                  'configs default this to 0; the default shown applies to the full '
                                  'database (kraken2_raw).')
-                if opt_name == 'gene_depth_source':
+                if opt_name == 'bin_gunc_enable':
+                    f = click.option(
+                        '--bin-gunc-skip',
+                        is_flag=True,
+                        default=False,
+                        help=f'{help_txt} Use --bin-gunc-skip to disable GUNC filtering (default: GUNC enabled).'
+                    )(f)
+                elif opt_name == 'gene_depth_source':
                     f = click.option(
                         '--gene-depth-source',
                         type=typ,
@@ -8577,7 +8689,7 @@ common_options = [
                  '   0: Run full pipeline including trim, assembly, binning, and other processes (default).\n'
                  '   1: Clean reads provided; skip trim, start from assembly.\n'
                  '   2: Clean reads and contigs provided; skip trim and assembly.\n'
-                 '   3: Clean reads, contigs, and mMAGs provided; skip trim, assembly, and binning.\n'
+                 '   3: Clean reads and pre-computed results provided; skip trim, assembly, and binning.\n'
                  '   Mutually exclusive with -c/--configfile; use the config file to change the skip level.'
                  ),
     click.option('-i', '--input-tsv', required=False,
@@ -8588,9 +8700,10 @@ common_options = [
                 '   --skip-level 1: sample\tread_1\tread_2\n'
                 '   --skip-level 2: sample\tread_1\tread_2\tcontig_file\n'
                 '   --skip-level 3: sample\tread_1\tread_2\tcontig_file\tmMAG_dir\n'
+                '                  (pmr --mags m omits contig_file; v-only modes omit mMAG_dir)\n'
                 'Column descriptions:\n'
                 '   read_1, read_2: FASTQ (*.gz) files. When read type is single, use read_s.\n'
-                '   contig_file:   contigs FASTA (*.fa) file.\n'
+                '   contig_file:   contigs FASTA (*.fa) file; optional for pmr --mags m --skip-level 3.\n'
                 '   mMAG_dir:      mMAGs FASTA (*.fa) files.\n'
                 '   binning_group: Optional group label; required whenever any m-/c- binning configuration is selected in Params_b_sample.05_binning.tools.\n'
                 'Constraints:\n'
@@ -8674,8 +8787,12 @@ common_options = [
                     '(flag only; default: deleted; config key keep_intermediate.vs2_iter0).',
                 default=False),
     click.option('--keep-assembly-intermediate', is_flag=True,
-                help='Keep assembler/metaWRAP intermediate files '
+                help='Keep assembler intermediate files '
                     '(flag only; default: deleted; config key keep_intermediate.assembly).',
+                default=False),
+    click.option('--keep-binning-intermediate', is_flag=True,
+                help='Keep binning/refinement/GUNC intermediate files '
+                    '(flag only; default: deleted; config key keep_intermediate.binning).',
                 default=False),
     click.option('--project-name',
                  help='Project name for the samples. '
@@ -8876,7 +8993,7 @@ def build_command(mode):
     cmd_func = add_mode_options(mode)(cmd_func)
     for _p in getattr(cmd_func, '__click_params__', []):
         if _p.name in ('delete_bam', 'keep_multi_bam', 'keep_drep_data', 'keep_vs2_iter0',
-                       'keep_assembly_intermediate', 'kraken2_taxonomy_jobs'):
+                       'keep_assembly_intermediate', 'keep_binning_intermediate', 'kraken2_taxonomy_jobs'):
             _p._section_name = 'Intermediate files & resources'
         if _p.name == 'snakemake_args':
             _p.hidden = True
@@ -9034,6 +9151,7 @@ class CommaSeparatedChoice(click.ParamType):
 DOWNLOAD_DATABASE_CHOICES = [
     'kraken2_taxonomy',
     'kraken2_function',
+    'kraken2_lineage',
     'cat_pack_db',
     'eggnog',
     'gtdbtk',
@@ -9041,10 +9159,12 @@ DOWNLOAD_DATABASE_CHOICES = [
     'checkm2',
     'checkv',
     'genomad',
+    'gunc',
     'vibrant',
     'virsorter',
     'iphop',
 ]
+DEFAULT_DOWNLOAD_DATABASES = [db for db in DOWNLOAD_DATABASE_CHOICES if db != 'kraken2_lineage']
 
 # Database -> required conda environment key(s).  Keys are resolved to actual
 # conda environment names via the conda_envs mapping in the download config
@@ -9052,9 +9172,11 @@ DOWNLOAD_DATABASE_CHOICES = [
 DB_REQUIRED_CONDA_ENVS = {
     'kraken2_taxonomy': ['metalink-main'],
     'kraken2_function': ['metalink-main'],
+    'kraken2_lineage': ['metalink-main'],
     'cat_pack_db': ['metalink-annotation'],
     'eggnog': ['metalink-annotation'],
     'genomad': ['metalink-genomad'],
+    'gunc': ['metalink-main', 'metalink-gunc'],
     'checkv': ['metalink-annotation'],
     'vibrant': ['metalink-vibrant'],
     'iphop': ['metalink-iphop'],
@@ -9250,12 +9372,12 @@ def _bad_parameter_on_value_error(func):
 )
 @click.option(
     '--databases',
-    default=','.join(DOWNLOAD_DATABASE_CHOICES),
+    default=','.join(DEFAULT_DOWNLOAD_DATABASES),
     type=str,
     show_default=True,
     help=(
         'comma-separated list of database names to download, using any of the '
-        '[kraken2_taxonomy/kraken2_function/cat_pack_db/eggnog/gtdbtk/checkm/checkm2/checkv/genomad/vibrant/virsorter/iphop]'
+        '[kraken2_taxonomy/kraken2_function/kraken2_lineage/cat_pack_db/eggnog/gtdbtk/checkm/checkm2/checkv/genomad/gunc/vibrant/virsorter/iphop]'
     ),
 )
 @click.option(
@@ -9458,7 +9580,7 @@ def download_database(db_dir, jobs, databases,
     if not silent:
         logging.info('Database download directory is set to: %s', db_dir)
 
-    selected_dbs = cfg.get('Databases') or list(DOWNLOAD_DATABASE_CHOICES)
+    selected_dbs = cfg.get('Databases') or list(DEFAULT_DOWNLOAD_DATABASES)
     if isinstance(selected_dbs, str):
         selected_dbs = [x.strip() for x in selected_dbs.split(',') if x.strip()]
     invalid = [d for d in selected_dbs if d not in DOWNLOAD_DATABASE_CHOICES]

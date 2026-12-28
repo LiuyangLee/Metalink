@@ -1,0 +1,6 @@
+name: metalink-gunc-1.1.1
+channels:
+  - conda-forge
+  - bioconda
+dependencies:
+  - gunc =1.1.1

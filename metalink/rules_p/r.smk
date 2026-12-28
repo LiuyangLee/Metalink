@@ -19,21 +19,28 @@ Dir_script_metalink = config["Directory"]["script"]["metalink"]
 kegg_modules_ko_info_path = config["Directory"]["script"]["kegg_modules_ko_info_path"]
 
 
+TARGET_STAGE = config.get("Params_r_sample", {}).get("00_target_stage", "all")
+
 folder_checks = [
                 path + 'results/',
                 path + 'results/r-sample/',
-                path + 'results/r-sample/01_sampled_trim_merge/',
-                path + 'results/r-sample/02_FragGeneScanRs/',
-                path + 'results/r-sample/03_taxonomy/',
-                path + 'results/r-sample/03_taxonomy/kraken2/',
-                path + 'results/r-sample/03_taxonomy/bracken/',
-                path + 'results/r-sample/04_function/',
-                path + 'results/r-sample/04_function/kraken2/',
-                path + 'results/r-sample/04_function/kraken2/annotations/',
-                path + 'results/r-sample/04_function/emapper/',
-                path + 'results/r-sample/04_function/emapper/annotations/',
-                path + 'results/r-project/',
+                path + 'results/r-sample/01_sampled_trim_merge/'
                 ]
+if TARGET_STAGE in ('taxonomy', 'taxonomy_and_function', 'all'):
+    folder_checks.extend([
+        path + 'results/r-sample/03_taxonomy/',
+        path + 'results/r-sample/03_taxonomy/kraken2/',
+        path + 'results/r-sample/03_taxonomy/bracken/',
+    ])
+if TARGET_STAGE in ('function', 'taxonomy_and_function', 'all'):
+    folder_checks.extend([
+        path + 'results/r-sample/02_FragGeneScanRs/',
+        path + 'results/r-sample/04_function/',
+        path + 'results/r-sample/04_function/' + reads_function_classify_method + '/',
+        path + 'results/r-sample/04_function/' + reads_function_classify_method + '/annotations/',
+    ])
+if RUN_PROJECT_LEVEL:
+    folder_checks.append(path + 'results/r-project/')
 for item in folder_checks:
     if not os.path.isdir(item): os.mkdir(item)
 

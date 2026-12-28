@@ -27,10 +27,12 @@ folder_checks = [
                 path + 'results/m-sample/tmp/',
                 path + 'results/m-sample/05_drep_eachsample_99/',
                 path + 'results/m-sample/06_drep_eachsample_95/',
-                path + 'results/m-sample/08_function/',
-                path + 'results/m-sample/08_function/emapper/',
-                path + 'results/m-project/',
+                path + 'results/m-sample/08_function/'
                 ]
+if MAGs_function_classify_method == 'emapper':
+    folder_checks.append(path + 'results/m-sample/08_function/emapper/')
+if RUN_PROJECT_LEVEL:
+    folder_checks.append(path + 'results/m-project/')
 for item in folder_checks:
     if not os.path.isdir(item): os.mkdir(item)
 

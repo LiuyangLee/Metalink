@@ -10,7 +10,7 @@ with open(os.path.join(this_directory, 'README_DETAIL.md')) as f:
 
 setup(
     name='metalink',
-    version='0.5.0',
+    version='0.5.5',
     url='https://github.com/LiuyangLee/Metalink',
     license='MIT AND GPL-3.0-or-later AND AGPL-3.0-or-later',
     license_files=['LICENSE', 'LICENSES/*'],

@@ -95,15 +95,17 @@ for _param_key, _level in [("Params_v_project", "project")]:
         _ml_log("INFO", f"Config validation: {_level}-level custom_MAGs_dir='{_custom}' is active for mode='{_mode}'.")
 
 
-folder_checks = [
-                path + 'results/',
-                path + 'results/v-project',
-                path + 'results/v-project/05_CheckV',
-                path + 'results/v-project/06_vclust',
-                path + 'results/v-project/07_iPHoP',
-                path + 'results/v-project/10_summary',
-                path + 'results/v-project/11_visualization'
-                ]
+folder_checks = [path + 'results/']
+if RUN_PROJECT_LEVEL or config.get('mode') == 'pmr':
+    folder_checks.extend([
+        path + 'results/v-project',
+        path + 'results/v-project/05_CheckV',
+        path + 'results/v-project/06_vclust',
+        path + 'results/v-project/07_iPHoP',
+        path + 'results/v-project/10_summary',
+    ])
+if RUN_PROJECT_LEVEL:
+    folder_checks.append(path + 'results/v-project/11_visualization')
 for item in folder_checks:
     if not os.path.isdir(item): os.mkdir(item)
 

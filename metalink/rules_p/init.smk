@@ -33,9 +33,11 @@ try:
         # required columns depend on read_type and skip_level
         _req = ["read_1", "read_2"] if READ_TYPE in ("paired", "paired-rna") else ["read_s"]
         _skip = config.get("skip_level", 0)
-        if _skip >= 2:
+        _mode = config.get("mode", "")
+        _mags = config.get("mags", "m")
+        if _skip >= 2 and not (_skip >= 3 and _mode == "pmr" and _mags == "m"):
             _req.append("contig_file")
-        if _skip >= 3:
+        if _skip >= 3 and not (_mode in ("v", "vc", "vcr") or (_mode == "pmr" and _mags == "v")):
             _req.append("mMAG_dir")
         _missing = [c for c in _req if c not in header]
         if _missing:
@@ -111,8 +113,8 @@ if _binning_needs_groups and _skip < 3:
 # ---------------------------------------------------------------------------
 # Reserved delimiter check: '---' is used internally as {sample}---{contig}
 # and {genome}---{ORF}. Sample names are checked above; here check user-provided
-# FASTA headers (contig_file at skip>=2, mMAG_dir genomes at skip>=3) and mMAG
-# file names. Fail fast with the exact location instead of cryptic split
+# FASTA headers (contig_file where required, mMAG_dir genomes at skip>=3) and
+# mMAG file names. Fail fast with the exact location instead of cryptic split
 # errors deep inside the merge steps.
 # ---------------------------------------------------------------------------
 import subprocess as _sp
@@ -207,7 +209,7 @@ if _skip >= 3:
                         .format(_genome, _s))
                 _genome_ids[_genome] = _ids
 
-_KEEP_INTERMEDIATE_DEFAULTS = {'bam': True, 'multi_bam': False, 'drep_data': False, 'vs2_iter0': False, 'assembly': False}
+_KEEP_INTERMEDIATE_DEFAULTS = {'bam': True, 'multi_bam': False, 'drep_data': False, 'vs2_iter0': False, 'assembly': False, 'binning': False}
 
 def keep_intermediate(category):
     """Return True if the given intermediate-file category should be kept.

@@ -31,14 +31,17 @@ folder_checks = [
                 path + 'results/m-sample/tmp/',
                 path + 'results/m-sample/05_drep_eachsample_99/',
                 path + 'results/m-sample/06_drep_eachsample_95/',
-                path + 'results/m-sample/08_function/',
-                path + 'results/m-sample/08_function/emapper/',
-                path + 'results/m-project/',
+                path + 'results/m-sample/08_function/'
                 ]
+if MAGs_function_classify_method == 'emapper':
+    folder_checks.append(path + 'results/m-sample/08_function/emapper/')
+if config.get('mode') == 'pmr' or (RUN_PROJECT_LEVEL and config.get('mode') in ('m', 'vm')):
+    folder_checks.append(path + 'results/m-project/')
 for item in folder_checks:
     if not os.path.isdir(item): os.mkdir(item)
 
 base_sample_mapping_method = config["Params_b_sample"]["03_mapping"]["method"]
+_PMR_SKIP_BASE_MAPPING = config.get('mode') == 'pmr' and config.get('skip_level', 0) >= 3
 #base_sample_mapping_method=bwamem,bwamem2,strobealign,minibwa
 #MAGs_taxonomy_classify_method=BAT,gtdbtk
 def get_m_sample_02_taxonomy_classify_rule_mk(wildcards):
@@ -507,7 +510,7 @@ rule m_sample_09_summary:
         mk4 = path + 'markers/m-sample/03_genome_stat/{sample}.mk',
         mk5 = path + 'markers/m-sample/04_protein_stat/{sample}.mk',
         mk6 = path + 'markers/b-sample/08_bin_prodigal/{sample}.mk',
-        coverm = path + 'results/m-sample/07_coverm_eachsample/{sample}.tsv',
+        coverm = [] if _PMR_SKIP_BASE_MAPPING else path + 'results/m-sample/07_coverm_eachsample/{sample}.tsv',
     output:
         genome = path + 'results/m-sample/09_summary/{sample}/mMAG_summary_info.tsv',
         species = path + 'results/m-sample/09_summary/{sample}/mMAG_species_summary_info.tsv',
@@ -528,6 +531,8 @@ rule m_sample_09_summary:
         drep_95_Cdb = path + 'results/m-sample/06_drep_eachsample_95/{sample}/data_tables/Cdb.csv',
         drep_95_Wdb = path + 'results/m-sample/06_drep_eachsample_95/{sample}/data_tables/Wdb.csv',
         drep_99_Wdb = path + 'results/m-sample/05_drep_eachsample_99/{sample}/data_tables/Wdb.csv',
+        skip_base_coverm = _PMR_SKIP_BASE_MAPPING,
+        coverm_arg = '' if _PMR_SKIP_BASE_MAPPING else '--in_coverm_trimmed_mean ' + path + 'results/m-sample/07_coverm_eachsample/{sample}.tsv',
     priority: 1
     log:
         path + 'logs/m-sample/09_summary/{sample}.log'
@@ -570,7 +575,7 @@ rule m_sample_09_summary:
 
         if [ ! -s {params.checkM2} ] || [ ! -s {params.MAGs_tax_detail} ] || \
         [ ! -s {params.MAGs_03_genome_stat} ] || [ ! -s {params.MAGs_04_protein_stat} ] || \
-        [ ! -s {input.coverm} ] || [ ! -s {params.drep_99_Cdb} ] || [ ! -s {params.drep_95_Cdb} ] || \
+        [ "{params.skip_base_coverm}" = "False" ] && [ ! -s {input.coverm} ] || [ ! -s {params.drep_99_Cdb} ] || [ ! -s {params.drep_95_Cdb} ] || \
         [ ! -s {params.drep_95_Wdb} ] || [ ! -s {params.drep_99_Wdb} ] || \
         [ "{params.quality_method}" = "checkm_checkm2" ] && [ ! -s {params.checkM} ]; then
             echo "One or more input files empty/missing for {wildcards.sample}, skipping summary." >>{log}
@@ -589,7 +594,7 @@ rule m_sample_09_summary:
                 --checkM {params.checkM} \
                 --genome_stat {params.MAGs_03_genome_stat} \
                 --protein_stat {params.MAGs_04_protein_stat} \
-                --in_coverm_trimmed_mean {input.coverm} \
+                {params.coverm_arg} \
                 --drep_99_Cdb {params.drep_99_Cdb} \
                 --drep_95_Cdb {params.drep_95_Cdb} \
                 --drep_95_Wdb {params.drep_95_Wdb} \
@@ -603,14 +608,13 @@ rule m_sample_09_summary:
 # finished before deletion:
 # - mcr/vmcr: the unmapped-read extraction reads the BAM (via params); its
 #   output and its own input (04_bam_summary stats) are added.
-# - 07_contigs (jgi depth) reads the BAM and is in the DAG of every mode with
-#   m-s.smk except pmr without project level (there nothing pulls it in, so
-#   adding it would needlessly trigger the step).
+# - 07_contigs reads the BAM in modes that retain base contig quantification.
+#   PMR skip-level 3 has no base BAM, so it adds no such cleanup dependency.
 m_sample_12_delete_metawrap_bam_extra_inputs = {}
 if config.get('mode') in ('mcr', 'vmcr'):
     m_sample_12_delete_metawrap_bam_extra_inputs['stat_raw'] = path + 'results/b-sample/04_bam_summary/{sample}.contigs_bam_stats.tsv'
     m_sample_12_delete_metawrap_bam_extra_inputs['out_unmapped'] = path + 'results/' + config.get('mode') + '-sample/01_unmapped_reads/{sample}_unmapped_s.fastq.gz'
-if config.get('mode') != 'pmr' or RUN_PROJECT_LEVEL:
+if (config.get('mode') != 'pmr' or RUN_PROJECT_LEVEL) and not _PMR_SKIP_BASE_MAPPING:
     m_sample_12_delete_metawrap_bam_extra_inputs['contigs_fna'] = path + 'results/b-sample/07_contigs/contigs_fna/{sample}.fna'
 
 rule m_sample_12_delete_metawrap_bam:

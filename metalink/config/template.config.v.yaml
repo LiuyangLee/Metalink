@@ -64,7 +64,7 @@ Params_b_project:
 
 Params_v_sample:
   01_virus_identify:
-    identify_method: "genomad_vs_vb"
+    identify_method: "genomad"
     virus_length_limit: 2000
     threads: 8
   03_taxonomy_CAT_pack:

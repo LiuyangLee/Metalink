@@ -21,14 +21,21 @@ contigs_taxonomy_classify_method = config["Params_c_sample"]["01_taxonomy"]["con
 contigs_function_classify_method = config["Params_c_sample"]["02_function"]["contigs_function_classify_method"]
 
 
+TARGET_STAGE = config.get("Params_c_sample", {}).get("00_target_stage", "all")
+
 folder_checks = [
                 path + 'results/',
-                path + 'results/c-sample/',
-                path + 'results/c-sample/02_function/',
-                path + 'results/c-sample/02_function/emapper/',
-                path + 'results/c-sample/02_function/emapper/annotations/',
-                path + 'results/c-project/',
+                path + 'results/c-sample/'
                 ]
+if TARGET_STAGE in ('function', 'taxonomy_and_function', 'all'):
+    folder_checks.append(path + 'results/c-sample/02_function/')
+    if contigs_function_classify_method == 'emapper':
+        folder_checks.extend([
+            path + 'results/c-sample/02_function/emapper/',
+            path + 'results/c-sample/02_function/emapper/annotations/',
+        ])
+if RUN_PROJECT_LEVEL and config.get('mode') == 'c':
+    folder_checks.append(path + 'results/c-project/')
 for item in folder_checks:
     if not os.path.isdir(item): os.mkdir(item)
 

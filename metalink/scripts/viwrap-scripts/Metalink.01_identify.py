@@ -475,7 +475,7 @@ def fetch_arguments(parser,root_dir,db_path_default):
     parser.set_defaults(program="run")
     parser.add_argument('--input_metagenome','-i', dest='input_metagenome', required=True, default='none', help=r'(required) input metagenome assembly. It can be a metagenome or entire virome assembly. The extension of the input nucleotide sequence should be ".fna"')
     parser.add_argument('--out_dir','-o', dest='out_dir', required=False, default='./Metalink_MetaG_virus_sample_outdir', help=r'(required) output directory to deposit all results (default = ./Metalink_MetaG_virus_sample_outdir) output folder to deposit all results.')
-    parser.add_argument('--identify_method', dest='identify_method', required=False, default='genomad',help=r'(required) the virus identifying method to choose: genomad - Use geNomad; vs_vb - Use VirSorter2 and VIBRANT to get the overlapped viruses; genomad_vs_vb - Combine genomad and vs_vb virus to get the union results (default)')
+    parser.add_argument('--identify_method', dest='identify_method', required=False, default='genomad',help=r'(required) the virus identifying method to choose: genomad - Use geNomad (default); vs_vb - Use VirSorter2 and VIBRANT to get the overlapped viruses; genomad_vs_vb - Combine genomad and vs_vb virus to get the union results')
     parser.add_argument('--threads','-t', dest='threads', required=False, default=10, help=r'number of threads (default = 10)')
     parser.add_argument('--conda_env_python', dest='conda_env_python', required=True, default='none', help=r'(required) path to the python conda environment used by viwrap helper scripts')
     parser.add_argument('--conda_env_seqkit', dest='conda_env_seqkit', required=True, default='none', help=r'(required) path to the sra conda environment used by viwrap helper scripts')
@@ -906,7 +906,7 @@ def main(args):
             print(extract_ffn_cmd)
 
         else:
-            sys.exit(f"Please make sure your input for --identify_method option is one of these: \"genomad\", \"vs_vb\", and \"genomad_vs_vb\"; you can also omit this in the command line, the default is \"genomad_vs_vb\"")
+            sys.exit(f"Please make sure your input for --identify_method option is one of these: \"genomad\", \"vs_vb\", and \"genomad_vs_vb\"; you can also omit this in the command line, the default is \"genomad\"")
     else:
         print(
             f"Warning: {time_current} | No contig >= {args['input_length_limit']} bp in {args['input_metagenome']}; "

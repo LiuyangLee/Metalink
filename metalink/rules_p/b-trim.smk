@@ -18,9 +18,10 @@ folder_checks = [
                 path + 'results/',
                 path + 'results/b-sample/',
                 path + 'results/b-sample/00_raw_stats/',
-                path + 'results/b-sample/01_trim/',
-                path + 'results/b-project/'
+                path + 'results/b-sample/01_trim/'
                 ]
+if RUN_PROJECT_LEVEL:
+    folder_checks.append(path + 'results/b-project/')
 
 for item in folder_checks:
     if not os.path.isdir(item): os.mkdir(item)

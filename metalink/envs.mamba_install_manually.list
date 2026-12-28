@@ -1,4 +1,4 @@
-cd /data1/liliuyang/snakemake/metalink_history/Metalink-0.5.0
+cd /data1/liliuyang/snakemake/metalink_history/Metalink-0.5.5
 
 # metalink main env
 mamba env create -f metalink/envs/metalink-main.yaml
@@ -31,6 +31,8 @@ mamba env create -f metalink/envs/metalink-binning.yaml
 # This must be done by the user/account that owns the conda env:
 #   conda activate metalink-binning-0.3
 #   checkm data setRoot /path/to/checkm_db/ # e.g., checkm data setRoot /data/database/metalink_db/checkm_db/checkm_data_2015_01_16
+
+mamba env create -f metalink/envs/metalink-gunc.yaml
 
 # MAG taxonomy and functional annotation
 mamba env create -f metalink/envs/metalink-annotation.yaml

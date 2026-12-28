@@ -177,6 +177,14 @@ for _db_name, _db_info in DB_BUNDLE['metalink_built_databases'].items():
     }
 
 
+LINEAGE_DATABASES = {}
+for _db_name, _db_info in DB_BUNDLE.get('lineage_databases', {}).items():
+    LINEAGE_DATABASES[_db_name] = {
+        'version': _db_info['version'],
+        'files': _db_info['files'],
+    }
+
+
 THIRD_PARTY_DATABASES = {}
 for _db_name, _db_info in DB_BUNDLE['third_party_databases'].items():
     THIRD_PARTY_DATABASES[_db_name] = {
@@ -186,7 +194,8 @@ for _db_name, _db_info in DB_BUNDLE['third_party_databases'].items():
     }
 
 
-ALL_DB_NAMES = list(METALINK_DATABASES.keys()) + list(THIRD_PARTY_DATABASES.keys())
+ALL_DB_NAMES = (list(METALINK_DATABASES.keys()) + list(LINEAGE_DATABASES.keys())
+                + list(THIRD_PARTY_DATABASES.keys()))
 
 
 # ---------------------------------------------------------------------------
@@ -196,7 +205,7 @@ ALL_DB_NAMES = list(METALINK_DATABASES.keys()) + list(THIRD_PARTY_DATABASES.keys
 def parse_database_selection(selection):
     """Return a set of database names to install."""
     if selection is None or (isinstance(selection, str) and selection.strip() == ''):
-        return set(ALL_DB_NAMES)
+        return set(name for name in ALL_DB_NAMES if name not in LINEAGE_DATABASES)
 
     # Config files carry a YAML list; --config Databases=... passes a
     # comma-separated string.
@@ -229,6 +238,10 @@ def _setup_marker_name(db_name):
         if size:
             return '{}_{}_{}.setup.mk'.format(db_name, version, size)
         return '{}_{}.setup.mk'.format(db_name, version)
+
+    info = LINEAGE_DATABASES.get(db_name)
+    if info is not None:
+        return '{}_{}.setup.mk'.format(db_name, info['version'])
 
     info = THIRD_PARTY_DATABASES.get(db_name, {})
     version = info.get('version')
@@ -462,6 +475,46 @@ def _extract_and_verify(db_name):
         os.remove(archive)
         if os.path.exists(archive + '.md5'):
             os.remove(archive + '.md5')
+
+
+LINEAGE_CFG = DB_BUNDLE['lineage_databases']['kraken2_lineage']
+LINEAGE_TAX = os.path.join(DB_DIR, LINEAGE_CFG['files']['taxid_tax_lineage.tsv.gz']['target'])
+LINEAGE_FUN = os.path.join(DB_DIR, LINEAGE_CFG['files']['taxid_fun_lineage.tsv.gz']['target'])
+
+
+rule download_and_setup_kraken2_lineage:
+    """Download only the taxonomy and function lineage files."""
+    output:
+        marker=touch(os.path.join(DB_DIR, 'markers', _setup_marker_name('kraken2_lineage'))),
+        tax=LINEAGE_TAX,
+        fun=LINEAGE_FUN,
+    params:
+        tax_url=LINEAGE_CFG['files']['taxid_tax_lineage.tsv.gz']['url'],
+        fun_url=LINEAGE_CFG['files']['taxid_fun_lineage.tsv.gz']['url'],
+    conda:
+        _ce('metalink-main')
+    log:
+        os.path.join(DB_DIR, 'logs', 'setup_kraken2_lineage.log')
+    shell:
+        """
+        (
+        mkdir -p $(dirname {output.tax}) $(dirname {output.fun})
+        if command -v wget >/dev/null 2>&1; then
+            wget --tries 3 --timeout=60 -O {output.tax}.tmp {params.tax_url}
+            wget --tries 3 --timeout=60 -O {output.fun}.tmp {params.fun_url}
+        elif command -v curl >/dev/null 2>&1; then
+            curl -fSL --retry 3 --max-time 300 -o {output.tax}.tmp {params.tax_url}
+            curl -fSL --retry 3 --max-time 300 -o {output.fun}.tmp {params.fun_url}
+        else
+            echo "Neither wget nor curl is available" >&2
+            exit 1
+        fi
+        gzip -t {output.tax}.tmp
+        gzip -t {output.fun}.tmp
+        mv {output.tax}.tmp {output.tax}
+        mv {output.fun}.tmp {output.fun}
+        ) > {log} 2>&1
+        """
 
 
 # ---------------------------------------------------------------------------
@@ -831,6 +884,89 @@ rule download_and_setup_checkm2:
         checkm2 database --download --path {params.staging_dir} --no_write_json_db
         mkdir -p $(dirname {params.target_dir})
         mv {params.source_dir} {params.target_dir}
+        ) > {log} 2>&1
+        """
+
+
+GUNC_CFG = DB_BUNDLE['third_party_databases']['gunc']
+GUNC_VERSION = GUNC_CFG['version']
+GUNC_TARGET_DIR = os.path.join(DB_DIR, GUNC_CFG['target_dir'])
+GUNC_ARCHIVE = os.path.join(GUNC_TARGET_DIR, GUNC_CFG['archive'])
+GUNC_DB_FILE = os.path.join(GUNC_TARGET_DIR, GUNC_CFG['markers'][0])
+
+
+rule download_and_setup_gunc:
+    """Download the GUNC database with resumable downloads and MD5 checks."""
+    output:
+        marker=touch(os.path.join(DB_DIR, 'markers', _setup_marker_name('gunc'))),
+        db=GUNC_DB_FILE,
+    params:
+        target_dir=GUNC_TARGET_DIR,
+        urls=GUNC_CFG['urls'],
+        archive=GUNC_ARCHIVE,
+        gz_md5=GUNC_CFG['gz_md5'],
+        dmnd_md5=GUNC_CFG['dmnd_md5'],
+        gunc_env=_ce('metalink-gunc'),
+    conda:
+        _ce('metalink-main')
+    log:
+        os.path.join(DB_DIR, 'logs', 'setup_gunc.log')
+    shell:
+        """
+        (
+        mkdir -p {params.target_dir}
+        success=0
+        for url in {params.urls}; do
+            download_ok=0
+            if [ -f {params.archive} ] && [ ! -f {params.archive}.aria2 ] && command -v wget >/dev/null 2>&1; then
+                if wget -c --tries 3 --retry-connrefused --waitretry=5 --timeout=60 \
+                    --progress=dot:giga -O {params.archive} "$url"; then
+                    download_ok=1
+                fi
+            elif command -v aria2c >/dev/null 2>&1; then
+                if aria2c -c -x 16 -s 16 -k 4M --file-allocation=none \
+                    --max-tries=5 --retry-wait=5 \
+                    -d {params.target_dir} -o $(basename {params.archive}) "$url"; then
+                    download_ok=1
+                fi
+            elif command -v wget >/dev/null 2>&1; then
+                if wget -c --tries 3 --retry-connrefused --waitretry=5 --timeout=60 \
+                    --progress=dot:giga -O {params.archive} "$url"; then
+                    download_ok=1
+                fi
+            elif command -v curl >/dev/null 2>&1; then
+                if curl -fSL -C - --retry 3 --retry-delay 5 -o {params.archive} "$url"; then
+                    download_ok=1
+                fi
+            else
+                echo "None of aria2c, wget or curl is available" >&2
+                exit 1
+            fi
+            if [ "$download_ok" -eq 1 ]; then
+                if printf '%s  %s\n' '{params.gz_md5}' '{params.archive}' | md5sum -c -; then
+                    success=1
+                    break
+                fi
+                echo "Checksum failed for $url; trying the next mirror" >&2
+                rm -f {params.archive} {params.archive}.aria2
+            fi
+        done
+        if [ "$success" -eq 1 ]; then
+            if ! pigz -p 4 -d -k -f {params.archive}; then
+                echo "ERROR: failed to decompress {params.archive}" >&2
+                exit 1
+            fi
+        else
+            echo "Custom downloads failed; falling back to gunc download_db" >&2
+            rm -f {params.archive} {params.archive}.aria2
+            conda run -n {params.gunc_env} gunc download_db {params.target_dir} --database progenomes_3
+        fi
+        if ! printf '%s  %s\n' '{params.dmnd_md5}' '{output.db}' | md5sum -c -; then
+            echo "ERROR: decompressed GUNC database checksum failed" >&2
+            rm -f {output.db}
+            exit 1
+        fi
+        rm -f {params.archive} {params.archive}.aria2
         ) > {log} 2>&1
         """
 

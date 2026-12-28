@@ -22,17 +22,27 @@ contigs_function_classify_method = config["Params_c_sample"]["02_function"]["con
 gene_depth_source = config["Params_b_sample"]["09_gene_depth"]["gene_depth_source"]
 
 
+TARGET_STAGE = config.get("Params_c_sample", {}).get("00_target_stage", "all")
+
 folder_checks = [
                 path + 'results/',
-                path + 'results/c-sample/',
-                path + 'results/c-sample/02_function/',
-                path + 'results/c-sample/02_function/emapper/',
-                path + 'results/c-sample/02_function/emapper/annotations/',
-                path + 'results/c-sample/05_merge_tax_fun_depth/',
-                path + 'results/c-sample/06_module_completeness/',
-                path + 'results/c-sample/05_visualization/',
-                path + 'results/c-project/',
+                path + 'results/c-sample/'
                 ]
+if TARGET_STAGE in ('function', 'taxonomy_and_function', 'all'):
+    folder_checks.append(path + 'results/c-sample/02_function/')
+    if contigs_function_classify_method == 'emapper':
+        folder_checks.extend([
+            path + 'results/c-sample/02_function/emapper/',
+            path + 'results/c-sample/02_function/emapper/annotations/',
+        ])
+if TARGET_STAGE == 'all':
+    folder_checks.extend([
+        path + 'results/c-sample/05_merge_tax_fun_depth/',
+        path + 'results/c-sample/06_module_completeness/',
+        path + 'results/c-sample/05_visualization/',
+    ])
+if RUN_PROJECT_LEVEL:
+    folder_checks.append(path + 'results/c-project/')
 for item in folder_checks:
     if not os.path.isdir(item): os.mkdir(item)
 
@@ -56,7 +66,6 @@ def get_contigs_sample_02_function_classify_rule_mk(wildcards):
 
 # pipeline endpoint control (see targets.c.smk); project-level taxonomy and
 # function profiles can be built from the stage-specific merge outputs
-TARGET_STAGE = config.get("Params_c_sample", {}).get("00_target_stage", "all")
 
 def get_c_project_taxa_abundance_input(wildcards):
     if TARGET_STAGE == "all":

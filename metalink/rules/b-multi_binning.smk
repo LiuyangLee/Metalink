@@ -80,8 +80,8 @@ def multi_group_bams(wildcards):
 
 
 def multi_group_aemb(wildcards):
-    return [path + 'results/b-sample/05_binning_depth/m-semibin2/{}/{}/{}.aemb.tsv'.format(
-        wildcards.group, wildcards.sample, read_sample)
+    return [path + 'results/b-sample/05_binning_depth/m-semibin2/{}/{}.aemb.tsv'.format(
+        wildcards.sample, read_sample)
         for read_sample in BINNING_GROUPS[wildcards.group]]
 
 
@@ -578,12 +578,12 @@ else:
                 reads = lambda wildcards: multi_reads(wildcards.read_sample),
                 split = path + 'results/b-sample/05_binning_depth/m-semibin2/{sample}/split/split_contigs.fna.gz',
             output:
-                aemb = path + 'results/b-sample/05_binning_depth/m-semibin2/{group}/{sample}/{read_sample}.aemb.tsv',
+                aemb = path + 'results/b-sample/05_binning_depth/m-semibin2/{sample}/{read_sample}.aemb.tsv',
             threads: config["Params_b_sample"]["05_binning_depth"]["threads"]
             conda: config["conda_envs"]["metalink-main"]
             params:
                 extra_args = multi_aemb_extra_args,
-            log: path + 'logs/b-sample/05_binning_depth/m-semibin2/{group}/{sample}/{read_sample}.aemb.log'
+            log: path + 'logs/b-sample/05_binning_depth/m-semibin2/{sample}/{read_sample}.aemb.log'
             shell:
                 """
                 strobealign --aemb -t {threads} {params.extra_args} {input.split} {input.reads} > {output.aemb} 2> {log}
@@ -953,4 +953,35 @@ if 'semibin2' in contig_concatenated_binning_options:
             rm -rf {params.root} && mkdir -p {params.root}
             python {Dir_script_metalink}/binning_utils.py normalize --input-dir {params.source} --pattern '*.fa.gz' --tool c-semibin2 --bins-dir {params.bins} --contig2bin {output.contig2bin} > {log} 2>&1
             touch {output.mk}
+            """
+
+
+if contig_concatenated_binning_options:
+    rule b_sample_12_delete_c_binning_intermediate:
+        input:
+            mk = lambda wildcards: [
+                path + 'markers/b-sample/08_bin_prodigal/{}.mk'.format(sample)
+                for sample in BINNING_GROUPS[wildcards.group]
+            ],
+        output:
+            mk = path + 'markers/b-sample/12_delete_c_binning_intermediate/{group}.mk'
+        threads: 1
+        priority: 100
+        params:
+            binning = path + 'results/b-sample/05_binning/',
+            group = '{group}',
+        log:
+            path + 'logs/b-sample/12_delete_c_binning_intermediate/{group}.log'
+        benchmark:
+            path + 'benchmarks/b-sample/12_delete_c_binning_intermediate/{group}.benchmark'
+        shell:
+            r"""
+            {{
+            for group_dir in {params.binning}/c-*/{params.group}; do
+                if [ -d "$group_dir" ]; then
+                    find "$group_dir" -type d \( -name '*_work' -o -name tmp \) -prune -exec rm -rf {{}} +
+                fi
+            done
+            touch {output.mk}
+            }} > {log} 2>&1
             """

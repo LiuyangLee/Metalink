@@ -92,6 +92,11 @@ Params_b_sample:
     max_contamination: 10
     # quality score filter: QS = completeness - 5*contamination >= min_quality_score (default: 0)
     min_quality_score: 0
+  06_bin_gunc:
+    enable: true  # run GUNC chimerism detection after CheckM2; set to false to skip
+    threads: 8
+    extra_args: ""
+    # extra_args: "--sensitive --detailed_output"   # user-supplied extra GUNC run arguments
   07_contigs_depth:
     threads: 8
     method: trimmed_mean

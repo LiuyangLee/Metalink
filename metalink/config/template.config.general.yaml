@@ -33,6 +33,7 @@ Directory:
     checkm2_db: 'checkm2_db/v1.1.0/uniref100.KO.1.dmnd'
     checkv_db: 'checkv_db/checkv-db-v1.5/'
     genomad_db: 'genomad_db/genomad_db_v1.9/'
+    gunc_db: 'gunc_db/gunc_db_progenomes3.dmnd'
     virsorter2_db: 'virsorter2_db/v2.2.4/'
     vibrant_db: 'vibrant_db/v1.2.1/'
     iphop_db: 'iphop_db/Jun_2025_pub_rw/'
@@ -60,6 +61,7 @@ conda_envs:
   metalink-metacat: "metalink-metacat-1.0.6"
   metalink-vclust: "metalink-vclust-1.3.1"
   metalink-genomad: "metalink-genomad-1.12.0"
+  metalink-gunc: "metalink-gunc-1.1.1"
   metalink-vibrant: "metalink-vibrant-1.2.1"
   metalink-virsorter: "metalink-virsorter-2.2.4"
   metalink-vrhyme: "metalink-vrhyme-1.1.0"
@@ -78,8 +80,8 @@ kraken2_taxonomy_jobs: null
 
 # Whether to keep large intermediate files after they are no longer needed,
 # toggled per category. CLI flags (--delete-bam, --keep-multi-bam, --keep-drep-data,
-# --keep-vs2-iter0, --keep-assembly-intermediate) override the corresponding
-# value when a config is generated.
+# --keep-vs2-iter0, --keep-assembly-intermediate, --keep-binning-intermediate)
+# override the corresponding value when a config is generated.
 keep_intermediate:
   # Mapping BAMs (b-sample, v-sample, cr/vcr/mcr/vmcr unmapped-reads BAMs, and the
   # project-reference BAMs of the pmr chains under pmr_m/pmr_v/pmr_vm-sample).
@@ -92,6 +94,7 @@ keep_intermediate:
   # VirSorter2 iter-0 working directories under v-sample 01_identification.
   vs2_iter0: false
   # Assembler-internal intermediates under b-sample/02_assembly (MEGAHIT intermediate_contigs/, SPAdes K*/corrected/tmp/misc,
-  # Flye 00-assembly/10-consensus/20-repeat/30-contigger/40-polishing) and
-  # the metaWRAP binning work_files/assembly copy.
+  # Flye 00-assembly/10-consensus/20-repeat/30-contigger/40-polishing).
   assembly: false
+  # Binning work directories and refinement/CheckM/GUNC intermediates.
+  binning: false

@@ -14,16 +14,26 @@ Dir_script_metalink = config["Directory"]["script"]["metalink"]
 kegg_modules_ko_info_path = config["Directory"]["script"]["kegg_modules_ko_info_path"]
 kraken2_taxonomy_db = config["Directory"]["database"]["kraken2_taxonomy_db"]
 
+_PMR_SKIP_BASE_MAPPING = config.get('mode') == 'pmr' and config.get('skip_level', 0) >= 3
+
 folder_checks = [
                 path + 'results/',
                 path + 'results/b-sample/',
                 path + 'results/b-sample/03_assembly_filter/',
-                path + 'results/b-sample/03_index/',
-                path + 'results/b-sample/03_mapping/',
-                path + 'results/b-sample/04_bam_summary/',
-                path + 'results/b-sample/07_contigs/',
-                path + 'results/b-project/'
+                path + 'results/b-sample/07_contigs/'
                 ]
+if not _PMR_SKIP_BASE_MAPPING:
+    folder_checks.extend([
+        path + 'results/b-sample/03_index/',
+        path + 'results/b-sample/03_mapping/',
+    ])
+if RUN_PROJECT_LEVEL:
+    folder_checks.append(path + 'results/b-project/')
+if (
+    config.get('mode') in ('b', 'cr', 'vcr', 'mcr', 'vmcr')
+    or (config.get('mode') != 'pmr' and RUN_PROJECT_LEVEL)
+):
+    folder_checks.append(path + 'results/b-sample/04_bam_summary/')
 
 for item in folder_checks:
     if not os.path.isdir(item): os.mkdir(item)
@@ -355,8 +365,9 @@ rule b_sample_04_bam_summary:
 rule b_sample_07_contigs_pyrodigal:
     priority: 80
     input:
-        mk1 = base_get_03_mapping_rule_mk,
-        bam = path + 'results/b-sample/03_mapping/s/' + base_sample_mapping_method + '/{sample}.bam',
+        assembly_filter = path + 'results/b-sample/03_assembly_filter/{sample}/{sample}.assembly_filter.fa',
+        mk1 = [] if _PMR_SKIP_BASE_MAPPING else base_get_03_mapping_rule_mk,
+        bam = [] if _PMR_SKIP_BASE_MAPPING else path + 'results/b-sample/03_mapping/s/' + base_sample_mapping_method + '/{sample}.bam',
     output:
         contigs_fna = path + 'results/b-sample/07_contigs/contigs_fna/{sample}.fna',
         protein_ffn = path + 'results/b-sample/07_contigs/contigs_protein_ffn/{sample}.ffn',
@@ -369,7 +380,7 @@ rule b_sample_07_contigs_pyrodigal:
     threads: config["Params_b_sample"]["07_contigs_depth"]["threads"]
     params:
         sample='{sample}',
-        ctg = path + 'results/b-sample/03_index/' + base_sample_mapping_method + '/{sample}.assembly_filter.fna',
+        ctg = path + ('results/b-sample/03_assembly_filter/{sample}/{sample}.assembly_filter.fa' if _PMR_SKIP_BASE_MAPPING else 'results/b-sample/03_index/' + base_sample_mapping_method + '/{sample}.assembly_filter.fna'),
         assembly_filter_depth = path + 'results/b-sample/07_contigs/contigs_filter_depth/{sample}.tmp',
         method = config["Params_b_sample"]["07_contigs_depth"]["method"],
         min_read_percent_identity = config["Params_b_sample"]["07_contigs_depth"]["min_read_percent_identity"],
@@ -377,6 +388,7 @@ rule b_sample_07_contigs_pyrodigal:
         contig_end_exclusion = config["Params_b_sample"]["07_contigs_depth"]["contig_end_exclusion"],
         min_contig_length = config["Params_b_sample"]["07_contigs_depth"]["min_contig_length"],
         extra_args = config["Params_b_sample"]["07_contigs_depth"]["extra_args"],
+        skip_base_mapping = _PMR_SKIP_BASE_MAPPING,
     log:
         path + 'logs/b-sample/07_contigs_prodigal/{sample}.log'
     shell:
@@ -392,27 +404,32 @@ rule b_sample_07_contigs_pyrodigal:
                 -a {output.protein_faa} -o /dev/null
             sed -e "s|^>{params.sample}---|>|" {output.protein_faa} > {output.binette_protein_faa}
             seqkit fx2tab -l -n -i -H -j {threads} {output.protein_ffn} > {output.length}
-            COVERM_EXIT=0
-            coverm contig \
-                --bam-files {input.bam} \
-                --threads {threads} \
-                --methods {params.method} length \
-                --min-read-percent-identity {params.min_read_percent_identity} \
-                --min-read-aligned-length {params.min_read_aligned_length} \
-                --contig-end-exclusion {params.contig_end_exclusion} \
-                --output-format dense \
-                --output-file {params.assembly_filter_depth} || COVERM_EXIT=$?
-            if [ $COVERM_EXIT -ne 0 ]; then
-                if grep -q "no found reference sequences" {log}; then
-                    echo "CoverM: no reference sequences available; writing a zero-depth table."
-                    seqkit fx2tab -l -n -i -H -j {threads} {params.ctg} | \
-                        awk -F'\t' -v min_len={params.min_contig_length} 'BEGIN {{OFS="\t"; print "contigName", "contigLen", "totalAvgDepth"}} $2 ~ /^[0-9]+$/ && $2 >= min_len {{print $1, $2, 0}}' > {params.assembly_filter_depth}
-                else
-                    echo "CoverM failed with exit code $COVERM_EXIT."
-                    exit $COVERM_EXIT
+            if [ "{params.skip_base_mapping}" = "True" ]; then
+                seqkit fx2tab -l -n -i -H -j {threads} {params.ctg} | \
+                    awk -F'\t' -v min_len={params.min_contig_length} 'BEGIN {{OFS="\t"; print "contigName", "contigLen", "totalAvgDepth"}} $2 ~ /^[0-9]+$/ && $2 >= min_len {{print "{params.sample}---" $1, $2, 0}}' > {output.assembly_filter_depth}
+            else
+                COVERM_EXIT=0
+                coverm contig \
+                    --bam-files {input.bam} \
+                    --threads {threads} \
+                    --methods {params.method} length \
+                    --min-read-percent-identity {params.min_read_percent_identity} \
+                    --min-read-aligned-length {params.min_read_aligned_length} \
+                    --contig-end-exclusion {params.contig_end_exclusion} \
+                    --output-format dense \
+                    --output-file {params.assembly_filter_depth} || COVERM_EXIT=$?
+                if [ $COVERM_EXIT -ne 0 ]; then
+                    if grep -q "no found reference sequences" {log}; then
+                        echo "CoverM: no reference sequences available; writing a zero-depth table."
+                        seqkit fx2tab -l -n -i -H -j {threads} {params.ctg} | \
+                            awk -F'\t' -v min_len={params.min_contig_length} 'BEGIN {{OFS="\t"; print "contigName", "contigLen", "totalAvgDepth"}} $2 ~ /^[0-9]+$/ && $2 >= min_len {{print $1, $2, 0}}' > {params.assembly_filter_depth}
+                    else
+                        echo "CoverM failed with exit code $COVERM_EXIT."
+                        exit $COVERM_EXIT
+                    fi
                 fi
+                awk -F'\t' -v min_len={params.min_contig_length} 'BEGIN {{OFS="\t"}} NR == 1 {{print "contigName", "contigLen", "totalAvgDepth"; next}} $3 >= min_len {{print $1, $3, $2}}' {params.assembly_filter_depth} | sed -e "s|^|{params.sample}---|" > {output.assembly_filter_depth}
             fi
-            awk -F'\t' -v min_len={params.min_contig_length} 'BEGIN {{OFS="\t"}} NR == 1 {{print "contigName", "contigLen", "totalAvgDepth"; next}} $3 >= min_len {{print $1, $3, $2}}' {params.assembly_filter_depth} | sed -e "s|^|{params.sample}---|" > {output.assembly_filter_depth}
             awk 'BEGIN {{OFS="\t"; print "ORF_name", "start", "end", "strand"}}
             />/ {{
                 split($0, parts, " # ")

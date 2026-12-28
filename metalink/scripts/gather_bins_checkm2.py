@@ -23,7 +23,23 @@ def parse_args():
     parser.add_argument('min_quality_score', type=float)
     parser.add_argument('selection_csv', nargs='?', default=None)
     parser.add_argument('--no-add-name', action='store_true')
+    parser.add_argument('--gunc-report', default=None,
+                        help='Optional GUNC maxCSS_level.tsv report used to exclude chimeric bins.')
+    parser.add_argument('--gunc-enable', default='True',
+                        help='Whether to apply GUNC filtering (True/False).')
     return parser.parse_args()
+
+
+def load_gunc_exclusions(path, enable):
+    if not enable or not path or not os.path.isfile(path):
+        return set()
+    excluded = set()
+    with open(path, newline='') as handle:
+        reader = csv.DictReader(handle, delimiter='\t')
+        for row in reader:
+            if str(row.get('pass.GUNC', '')).strip().lower() == 'false':
+                excluded.add(row['genome'])
+    return excluded
 
 
 def selected_from_csv(path, sample, add_name):
@@ -68,6 +84,12 @@ def main():
                     contamination <= args.max_contamination and
                     score >= args.min_quality_score):
                 selected.append(name)
+
+    gunc_excluded = load_gunc_exclusions(args.gunc_report, str(args.gunc_enable).lower() == 'true')
+    if gunc_excluded:
+        before = len(selected)
+        selected = [name for name in selected if name not in gunc_excluded]
+        print('Excluded {} bin(s) marked as chimeric by GUNC'.format(before - len(selected)))
 
     missing_bins = [name for name in selected if name not in rows]
     if missing_bins:

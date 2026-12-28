@@ -90,6 +90,18 @@ metalink_built_databases:
       - "cat_pack_ictv/tax"
 
 
+lineage_databases:
+  kraken2_lineage:
+    version: v20250930
+    files:
+      taxid_tax_lineage.tsv.gz:
+        url: "https://dme3lab1metalink.sjtu.edu.cn/v20250930/kraken2_taxonomy_db/ICTV_GTDB_NCBI_hierarchy/taxid_tax_lineage.tsv.gz"
+        target: kraken2_taxonomy_db/v20250930/lineage/taxid_tax_lineage.tsv.gz
+      taxid_fun_lineage.tsv.gz:
+        url: "https://dme3lab1metalink.sjtu.edu.cn/v20250930/kraken2_function_db/LCFH_hierarchy/taxid_fun_lineage.tsv.gz"
+        target: kraken2_function_db/v20250930/lineage/taxid_fun_lineage.tsv.gz
+
+
 # ---------------------------------------------------------------------------
 # Third-party databases
 # ---------------------------------------------------------------------------
@@ -165,3 +177,15 @@ third_party_databases:
     download_subdir: CheckM2_database
     markers:
       - CheckM2_database/uniref100.KO.1.dmnd
+
+  gunc:
+    version: "progenomes_3"
+    target_dir: gunc_db
+    archive: gunc_db_progenomes3.dmnd.gz
+    urls:
+      - "https://black.embl.de/~fullam/gunc/gunc_db_progenomes3.dmnd.gz"
+      - "https://zenodo.org/records/19631883/files/gunc_db_progenomes3.dmnd.gz"
+    gz_md5: "a26b3be496017f291eece27740d0f37f"
+    dmnd_md5: "b1a9347d219a632e9ecf4652dee9bdd1"
+    markers:
+      - gunc_db_progenomes3.dmnd

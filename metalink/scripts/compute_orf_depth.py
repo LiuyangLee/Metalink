@@ -78,7 +78,11 @@ def parse_orf_loci(path):
 
 
 def parse_virus_annotation(path, contig_from_genome=False):
-    """Parse ORF coordinates from a column-aligned virus annotation table."""
+    """Parse ORFs using coordinates local to each final viral scaffold.
+
+    VS2 ORFs are predicted on extracted fragments and are already local.
+    geNomad provirus ORFs use parent-contig coordinates and need conversion.
+    """
     records = []
     invalid = []
     with open(path) as fh:
@@ -111,6 +115,17 @@ def parse_virus_annotation(path, contig_from_genome=False):
                 invalid.append(orf_name)
                 continue
             start, end = coordinates
+            provirus = re.search(r'\|provirus_(\d+)_(\d+)$', scaffold)
+            if provirus:
+                region_start, region_end = map(int, provirus.groups())
+                if region_start < 1 or region_end < region_start:
+                    raise ValueError(f'Invalid viral region coordinates: {scaffold}')
+                offset = region_start - 1
+                start, end = start - offset, end - offset
+                if start < 1 or end < start:
+                    raise ValueError(
+                        f'ORF coordinates outside viral region: {orf_name} {start}-{end}'
+                    )
             strand = parts[idx['ORF strand']]
             records.append((orf_name, scaffold, start, end, strand))
     warn_invalid_coordinates(invalid)

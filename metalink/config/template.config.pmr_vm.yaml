@@ -92,6 +92,11 @@ Params_b_sample:
     max_contamination: 10
     # quality score filter: QS = completeness - 5*contamination >= min_quality_score (default: 0)
     min_quality_score: 0
+  06_bin_gunc:
+    enable: true  # run GUNC chimerism detection after CheckM2; set to false to skip
+    threads: 8
+    extra_args: ""
+    # extra_args: "--sensitive --detailed_output"   # user-supplied extra GUNC run arguments
   07_contigs_depth:
     threads: 8
     method: trimmed_mean
@@ -189,7 +194,7 @@ Params_m_project:
 
 Params_v_sample:
   01_virus_identify:
-    identify_method: "genomad_vs_vb"
+    identify_method: "genomad"
     virus_length_limit: 2000
     threads: 8
   03_taxonomy_CAT_pack:
@@ -259,7 +264,7 @@ Params_pmr_vm_sample:
     source: "aemb"  # aemb: BAM-free strobealign --aemb; bam: 03_mapping + CoverM/ORF coordinates
     # source: "bam"
     aemb_extra_args: "-R 6"
-    aemb_threads: 20  # strobealign --aemb threads; BAM mapping uses 03_mapping.threads
+    aemb_threads: 8  # strobealign --aemb threads; BAM mapping uses 03_mapping.threads
   03_mapping:
     method: "minibwa"
     # method: "bwamem2"
@@ -308,6 +313,7 @@ Params_pmr_vm_project:
     MAGs_min_completeness2: 0
     MAGs_max_contamination2: 100
     checkv_quality: "Not-determined" #"Complete, High-quality, Medium-quality, Low-quality, Not-determined (default: Not-determined, i.e. keep all)"
+    drep_ani: 95  # ANI level of project-level dRep mMAG representatives used as the pmr mapping reference [95/99]
   01_Taxa_visualize:
     TopN: 10
   03_Fun_visualize:

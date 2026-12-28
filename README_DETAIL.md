@@ -6,13 +6,22 @@
 
 ## Overview
 
-Metalink implements an integrated strategy that functionally and taxonomically profiles metagenomic and metatranscriptomic sequencing. The key features include:
+Metalink combines joint taxonomic–functional analysis with an integrated, scalable workflow for metagenomic and metatranscriptomic sequencing.
 
-1. **LCFH (Last Common Function-based functional Hierarchy)**: Reorganizes ~424 million KO annotations into a seven-level tree-structured functional classification (lv1–lv7), enabling k-mer-based classifiers (e.g., kraken2) to perform functional assignment with LCA-like resolution.
+**Innovative functional and taxonomic frameworks**
+
+1. **LCFH (Last Common Function-based functional Hierarchy)**: Reorganizes ~424 million KO annotations into a seven-level tree-structured functional classification, enabling k-mer-based classifiers to perform fast functional assignment with LCA-like resolution.
 2. **Unified Taxonomic Framework**: Integrates GTDB (prokaryotes), ICTV (viruses), and NCBI (microeukaryotes) into a single, version-traceable taxonomy, ensuring consistent classification across reads, contigs, and MAGs.
-3. **Multi-Level Integration**: Combines MAG, contig, and read-level analyses with overlap-based deduplication, balancing the accuracy of assembly-based methods with the completeness of read-level profiling. Fully integrated modes (e.g. `vmcr`) jointly profile reads, contigs, mMAGs and vMAGs, while per-level modes (`r`, `c`, `m`) allow direct comparison of the same sample across resolution levels.
-4. **Joint Taxonomic-Functional Output**: Per-sequence co-annotation directly answers which species contribute to which functions, moving analysis beyond cataloging species and functions toward mechanistic inference of species–function–environment triadic associations.
-5. **Robust Workflow Execution**: 14 analysis modes (b to vmcr) covering assembly, binning, taxonomy, function, and metabolic pathway completeness. Supports 2nd-generation short reads (single-end / paired-end), 3rd-generation long reads (PacBio / Nanopore), and metatranscriptomes (read and assembly-level profiling). Built on Snakemake with robust dependency tracking, dry-run (`-n`), resume (`--ri`/`--rerun-incomplete`), and cluster execution.
+
+**Multi-level and taxonomic–functional integration**
+
+1. **Multi-Level Integration**: Combines MAG, contig, and read-level analyses with overlap-based deduplication, balancing the accuracy of assembly-based methods with the completeness of read-level profiling.
+2. **Joint Taxonomic–Functional Output**: Per-sequence co-annotation directly answers which species contribute to which functions, moving analysis beyond cataloging species and functions toward mechanistic inference of species–function–environment triadic associations.
+
+**Reproducible, traceable, and efficient workflow**
+
+1. **Comprehensive & Scalable Workflow**: Fourteen analysis modes (b to vmcr) cover assembly, binning, taxonomy, functional profiling, and metabolic pathway completeness, with support for short reads (single-end / paired-end), long reads (PacBio / Nanopore), and metatranscriptomes. Built on Snakemake, the workflow supports robust dependency tracking, dry-run previews (`-n`), resuming incomplete runs (`--ri`/`--rerun-incomplete`), and execution on HPC clusters (e.g., Slurm).
+2. **Optimized Binning & MAG Refinement**: Nine binners support single-sample binning, multi-sample cross-mapping binning, and contig-concatenated binning. Multi-sample binning uses fast strobealign `aemb` quantification without generating BAM files. Binette consolidates and dereplicates bins from any number of binning configurations into a higher-quality, non-redundant MAG set, while GUNC removes chimeric bins to reduce contamination.
 
 ---
 
@@ -33,10 +42,9 @@ Metalink implements an integrated strategy that functionally and taxonomically p
     - [Default path (recommended)](#default-path-recommended)
     - [Custom paths](#custom-paths)
     - [Default path layout](#default-path-layout)
-    - [Required databases](#required-databases)
+    - [Which databases do I need?](#which-databases-do-i-need)
     - [Quick setup](#quick-setup)
     - [Manual download of Metalink-built databases](#manual-download-of-metalink-built-databases)
-    - [Which databases do I need?](#which-databases-do-i-need)
 - [Input File Formats](#input-file-formats)
   - [Paired-end Format](#paired-end-format)
   - [Single-end Format (short single-end or long read)](#single-end-format-short-single-end-or-long-read)
@@ -56,12 +64,15 @@ Metalink implements an integrated strategy that functionally and taxonomically p
     - [`pmr` — Project-Level MAG + Read Analysis](#pmr--project-level-mag--read-analysis)
 - [Usage](#usage)
   - [Choosing a Mode](#choosing-a-mode)
+    - [Mapping rate as a guide for mode selection](#mapping-rate-as-a-guide-for-mode-selection)
     - [Progressive Workflow (Optional)](#progressive-workflow-optional)
   - [Mode-Specific Differences and Special Cases](#mode-specific-differences-and-special-cases)
     - [`r`: Read-Only Profiling](#r-read-only-profiling)
     - [`c`: Contig-Only Profiling](#c-contig-only-profiling)
+    - [Standalone Taxonomy and Function Classification](#standalone-taxonomy-and-function-classification)
     - [`v` vs `vm`: iPHoP Host Prediction Strategies](#v-vs-vm-iphop-host-prediction-strategies)
     - [`pmr`: Project-Level Pooled MAGs + Reads](#pmr-project-level-pooled-mags--reads)
+      - [End-to-end example: metagenomic MAGs to metatranscriptomic read mapping](#end-to-end-example-metagenomic-mags-to-metatranscriptomic-read-mapping)
   - [Skip-Level: Reusing Pre-Computed Results](#skip-level-reusing-pre-computed-results)
     - [Advanced skip-level use cases](#advanced-skip-level-use-cases)
   - [Read Type](#read-type)
@@ -103,6 +114,7 @@ Metalink implements an integrated strategy that functionally and taxonomically p
     - [Base mode (`b`) project summaries](#base-mode-b-project-summaries)
     - [MAG modes (`m`, `vm`) project summaries](#mag-modes-m-vm-project-summaries)
     - [Virus modes (`v` / `vm`) project summaries](#virus-modes-v--vm-project-summaries)
+    - [pmr mode (`--mags m` / `v` / `vm`) layouts](#pmr-mode---mags-m--v--vm-layouts)
     - [Taxonomy and Function Outputs](#taxonomy-and-function-outputs)
       - [Long-format table columns](#long-format-table-columns)
       - [ReadCount interpretation for 2nd-generation vs. 3rd-generation reads](#readcount-interpretation-for-2nd-generation-vs-3rd-generation-reads)
@@ -120,21 +132,21 @@ Metalink implements an integrated strategy that functionally and taxonomically p
   - [Visualization Outputs](#visualization-outputs)
 - [Optimizations & Patches to Third-Party Tools](#optimizations--patches-to-third-party-tools)
   - [MetaWRAP](#metawrap)
+  - [ViWrap](#viwrap)
 - [FAQ & Troubleshooting](#faq--troubleshooting)
+  - [Q: Can I use pre-trimmed reads, pre-assembled contigs, or pre-binned MAGs?](#q-can-i-use-pre-trimmed-reads-pre-assembled-contigs-or-pre-binned-mags)
   - [Q: How do I choose the kraken2 confidence thresholds for taxonomic and functional classification?](#q-how-do-i-choose-the-kraken2-confidence-thresholds-for-taxonomic-and-functional-classification)
   - [Q: How should I interpret abundance and relative abundance — are they cell counts or molecule counts?](#q-how-should-i-interpret-abundance-and-relative-abundance--are-they-cell-counts-or-molecule-counts)
-  - [Q: Can I run Metalink on a single sample?](#q-can-i-run-metalink-on-a-single-sample)
   - [Q: Can I mix paired-end and single-end samples in one run?](#q-can-i-mix-paired-end-and-single-end-samples-in-one-run)
   - [Q: How much memory does Metalink need?](#q-how-much-memory-does-metalink-need)
-  - [Q: Can I use pre-trimmed reads, pre-assembled contigs, or pre-binned MAGs?](#q-can-i-use-pre-trimmed-reads-pre-assembled-contigs-or-pre-binned-mags)
   - [Q: What if my run fails on the cluster?](#q-what-if-my-run-fails-on-the-cluster)
-  - [Q: What read types and assemblers are compatible?](#q-what-read-types-and-assemblers-are-compatible)
   - [Q: How often is the Metalink database updated?](#q-how-often-is-the-metalink-database-updated)
   - [Q: Where can I get help?](#q-where-can-i-get-help)
 - [Citation](#citation)
   - [Workflow Engine](#workflow-engine)
   - [Read Preprocessing & Assembly](#read-preprocessing--assembly)
   - [Read Mapping & Abundance Estimation](#read-mapping--abundance-estimation)
+  - [MAG Binning](#mag-binning)
   - [MAG Bin Refinement & Quality Assessment](#mag-bin-refinement--quality-assessment)
   - [Taxonomic Classification](#taxonomic-classification)
   - [Functional Annotation](#functional-annotation)
@@ -162,9 +174,9 @@ The fastest way to get the Metalink CLI:
 
 ```bash
 # 1. Create a Python environment
-conda create -n metalink-0.5.0
-conda activate metalink-0.5.0
-mamba install -c conda-forge -c bioconda python=3.11 snakemake=7.32.4 click rich-click ruamel.yaml graphviz setproctitle
+conda create -n metalink-0.5.5
+conda activate metalink-0.5.5
+mamba install -c conda-forge -c bioconda python=3.11 snakemake=7.32.4 setproctitle click rich-click ruamel.yaml graphviz
 
 # 2. Install Metalink from PyPI
 pip install metalink
@@ -191,9 +203,9 @@ git clone https://github.com/LiuyangLee/Metalink.git
 cd Metalink
 
 # 2. Create a Python environment for the Metalink CLI
-conda create -n metalink-0.5.0
-conda activate metalink-0.5.0
-mamba install -c conda-forge -c bioconda python=3.11 snakemake=7.32.4 click rich-click ruamel.yaml graphviz setproctitle
+conda create -n metalink-0.5.5
+conda activate metalink-0.5.5
+mamba install -c conda-forge -c bioconda python=3.11 snakemake=7.32.4 setproctitle click rich-click ruamel.yaml graphviz
 
 # 3. Install Metalink in editable mode
 pip install -e .
@@ -204,8 +216,8 @@ pip install -e .
 #### Option 3: Bioconda Installation
 
 ```bash
-conda create -n metalink-0.5.0
-conda activate metalink-0.5.0
+conda create -n metalink-0.5.5
+conda activate metalink-0.5.5
 mamba install -c bioconda metalink
 ```
 
@@ -216,7 +228,7 @@ mamba install -c bioconda metalink
 #### Verify installation
 
 ```bash
-conda activate metalink-0.5.0
+conda activate metalink-0.5.5
 metalink --help
 metalink b --help
 ```
@@ -238,9 +250,9 @@ metalink get-envs -o ./metalink_envs
 | Environment | Purpose | Required for modes |
 |-------------|---------|-------------------|
 | `metalink-main-0.5` | QC (`fastp`/`fastplong`), assembly (MEGAHIT/SPAdes/Flye), mapping (bwa/bwa-mem2/minibwa/strobealign), coverage (CoverM), read-level taxonomy/function (kraken2/bracken/FragGeneScanRs/prodigal), R + `mclink` reporting | **All modes** (read-only `r` needs only this, unless `reads_function_classify_method` is set to `emapper`) |
-| `metalink-binning-0.3` | MetaWRAP bin refinement and its CheckM quality paths | Required only when `06_bin_refinement.method = metawrap`. Independent binners and the default Binette + CheckM2 route do not require this environment |
-| `metalink-gtdbtk-2.4.1` | GTDB-Tk taxonomy classification | `m`, `mc`, `mcr`, `vm`, `vmc`, `vmcr`, `pmr --mags m`/`vm` when `MAGs_taxonomy_classify_method = gtdbtk` (default; not needed with `BAT`); also `v`/`vm` when custom-host iPHoP (`07_iPHoP.custom_MAGs_dir`) is configured |
-| `metalink-checkm2-1.1.0-r2` | CheckM2 MAG quality assessment and Binette refinement | `b`, `m`, `mc`, `mcr`, `vm`, `vmc`, `vmcr`, `pmr --mags m`/`vm` |
+| `metalink-checkm2-1.1.0-r2` | CheckM2 MAG quality assessment and Binette bin refinement | `b`, `m`, `mc`, `mcr`, `vm`, `vmc`, `vmcr`, `pmr --mags m`/`vm` |
+| `metalink-binning-0.3` | CheckM MAG quality assessment and MetaWRAP bin refinement | Required only when `06_bin_refinement.method = metawrap`. Independent binners and the default Binette + CheckM2 route do not require this environment |
+| `metalink-gunc-1.1.1` | GUNC chimerism detection | `b`, `m`, `mc`, `mcr`, `vm`, `vmc`, `vmcr`, `pmr --mags m`/`vm` (default enabled; skip with `--bin-gunc-skip`) |
 | `metalink-metabat2-2.18` | Independent MetaBAT2 single-/multi-sample binning | When `s-metabat2` or `m-metabat2` is selected |
 | `metalink-maxbin2-2.2.7` | Independent MaxBin2 single-/multi-sample binning | When `s-maxbin2` or `m-maxbin2` is selected |
 | `metalink-concoct-1.1.0` | Independent CONCOCT single-/multi-sample binning | When `s-concoct` or `m-concoct` is selected |
@@ -251,10 +263,11 @@ metalink get-envs -o ./metalink_envs
 | `metalink-metadecoder-1.2.2` | Independent MetaDecoder single-/multi-sample binning | When `s-metadecoder` or `m-metadecoder` is selected |
 | `metalink-metacat-1.0.6` | Independent MetaCAT single-/multi-sample binning | When `s-metacat` or `m-metacat` is selected |
 | `metalink-annotation-0.3.1` | eggNOG-mapper, dRep, CheckV, CAT/BAT | `m`, `mc`, `mcr`, `pmr`, `vm`, `vmc`, `vmcr` (MAG dRep always runs; MAG function defaults to `emapper`); `v`, `vc`, `vcr`, and `pmr --mags v`/`vm` (CheckV and viral CAT_pack/BAT always run); `c`, `cr` only with `CAT_pack` taxonomy or `emapper` function; `r` only with `emapper` function |
-| `metalink-genomad-1.12.0` | geNomad viral identification | `v`, `vc`, `vcr`, `vm`, `vmc`, `vmcr`, and `pmr --mags v`/`vm` with `identify_method = genomad` or `genomad_vs_vb` (default); also used by custom-host iPHoP in `v`/`vm` |
+| `metalink-gtdbtk-2.4.1` | GTDB-Tk taxonomy classification | `m`, `mc`, `mcr`, `vm`, `vmc`, `vmcr`, `pmr --mags m`/`vm` when `MAGs_taxonomy_classify_method = gtdbtk` (default; not needed with `BAT`); also `v`/`vm` when custom-host iPHoP (`07_iPHoP.custom_MAGs_dir`) is configured |
+| `metalink-genomad-1.12.0` | geNomad viral identification | `v`, `vc`, `vcr`, `vm`, `vmc`, `vmcr`, and `pmr --mags v`/`vm` with `identify_method = genomad` (default) or `genomad_vs_vb` |
 | `metalink-vclust-1.3.1` | vClust viral clustering | `v`, `vc`, `vcr`, `vm`, `vmc`, `vmcr`, and `pmr --mags v`/`vm` |
 | `metalink-vibrant-1.2.1` | VIBRANT viral identification/annotation | `v`, `vc`, `vcr`, `vm`, `vmc`, `vmcr`, and `pmr --mags v`/`vm` (used under every `identify_method`) |
-| `metalink-virsorter-2.2.4` | VirSorter2 viral identification | `v`, `vc`, `vcr`, `vm`, `vmc`, `vmcr`, and `pmr --mags v`/`vm` with `identify_method = vs_vb` or `genomad_vs_vb` (default) |
+| `metalink-virsorter-2.2.4` | VirSorter2 viral identification | `v`, `vc`, `vcr`, `vm`, `vmc`, `vmcr`, and `pmr --mags v`/`vm` with `identify_method = vs_vb` or `genomad_vs_vb` |
 | `metalink-vrhyme-1.1.0` | vRhyme viral binning | `v`, `vc`, `vcr`, `vm`, `vmc`, `vmcr`, and `pmr --mags v`/`vm` |
 | `metalink-iphop-1.4.1` | iPHoP host prediction | All virus modes: `v`, `vc`, `vcr`, `vm`, `vmc`, `vmcr`, and `pmr --mags v`/`vm` (sample-level iPHoP runs in every v-containing mode; the project-level `custom_MAGs_dir` host strategy is available in `v`, `vm`, `pmr --mags v`/`vm`, with `auto_drep99`/`auto_drep95` only in `vm` and `pmr --mags vm`) |
 
@@ -297,6 +310,8 @@ done
 # bin refinement
 ## Default Binette + CheckM2 route
 mamba env create -f ./metalink_envs/metalink-checkm2.yaml
+## GUNC chimerism detection (default enabled)
+mamba env create -f ./metalink_envs/metalink-gunc.yaml
 ## Optional MetaWRAP
 mamba env create -f ./metalink_envs/metalink-binning.yaml
 
@@ -359,11 +374,13 @@ DBDIR/
 │       ├── kraken2_raw/          # Default
 │       ├── kraken2_16GB/         # Optional
 │       ├── kraken2_64GB/         # Optional
-│       └── kraken2_256GB/        # Optional
+│       ├── kraken2_256GB/        # Optional
+│       └── lineage/              # Metalink custom unified-taxonomy lineage only
 ├── kraken2_function_db/          # Metalink kraken2 function DB (LCFH)
 │   └── v20250930/                # Build version
 │       ├── kraken2_raw/          # Default
-│       └── kraken2_16GB/         # Optional
+│       ├── kraken2_16GB/         # Optional
+│       └── lineage/              # Metalink custom LCFH lineage only
 ├── cat_pack_db/                  # Metalink-customized CAT DB
 │   └── v20250930/                # Build version
 │       ├── cat_pack_gtdb_ncbi_ictv/
@@ -387,6 +404,8 @@ DBDIR/
 │   └── checkv-db-v1.5/
 ├── genomad_db/                   # geNomad database
 │   └── genomad_db_v1.9/
+├── gunc_db/                      # GUNC database
+│   └── gunc_db_progenomes3.dmnd
 ├── virsorter2_db/                # VirSorter2 database
 │   └── v2.2.4/
 ├── vibrant_db/                   # VIBRANT database
@@ -403,28 +422,29 @@ DBDIR/
 └── .metalink_db_bundle.yaml      # Installed bundle version
 ```
 
-The files defining Metalink's custom taxonomies are inside the downloaded kraken2 databases (replace `<size>` with your variant, e.g. `kraken2_16GB` or `kraken2_raw`):
+#### Which databases do I need?
 
-- **Unified taxonomy** (GTDB + ICTV + NCBI, prokaryotes/viruses/microeukaryotes): `kraken2_taxonomy_db/v20250930/<size>/taxonomy/taxid_tax_lineage.tsv.gz`
-- **LCFH functional hierarchy** (seven-level KO classification): `kraken2_function_db/v20250930/<size>/taxonomy/taxid_fun_lineage.tsv.gz`
-- Each DB also carries `seqid2taxid.map` (sequence ID → taxid) in its root directory, and `names.dmp` / `nodes.dmp` under the same `taxonomy/` folder.
+- **Base mode (`b`)**: CheckM2 is required for bin quality control; GUNC is optional and enabled by default.
+- **Kraken2 databases**: `r`, `c`, `cr`, `mc`, `mcr`, `vc`, `vcr`, `vmc`, and `vmcr` need the full databases by default. Default `m`, `v`, `vm`, and `pmr` workflows need only the Metalink custom `kraken2_lineage` files.
+- **Table labels**: **Default** marks the standard workflow; **Conditional** marks a resource needed only when the stated method or analysis is enabled.
 
-#### Required databases
+| Database / download option | Version / variant | Default / conditional usage | Disk space | Approx. RAM |
+|------------------------------------------|-------------------|----------------------------|------------|-------------|
+| CheckM2<br>`checkm2_db` | v1.1.0 | **Default:** `b`, `m`, `mc`, `mcr`, `vm`, `vmc`, `vmcr`, `pmr --mags m`/`vm` | ~2.9 GB | — |
+| CheckM<br>`checkm_db` | 2015_01_16 | **Conditional:** `--bin-quality-method checkm_checkm2` | ~1.4 GB | — |
+| GUNC<br>`gunc_db` | progenomes_3 | **Default:** same modes as CheckM2, unless disabled with `--bin-gunc-skip` | ~46 GB | — |
+| GTDB-Tk<br>`gtdbtk_db` | R226 | **Default:** mMAG taxonomy in `m`, `mc`, `mcr`, `vm`, `vmc`, `vmcr`, `pmr --mags m`/`vm`<br>**Conditional:** adding custom mMAGs to an iPHoP host database | ~139 GB | — |
+| Metalink-customized Kraken2 + Bracken taxonomy DB<br>`kraken2_taxonomy_db` | v20250930 / `kraken2_16GB`<br>v20250930 / `kraken2_64GB`<br>v20250930 / `kraken2_256GB`<br>v20250930 / `kraken2_raw` (default) | **Default:** full DB for taxonomy classification in `r`, `c`, `cr`, `mc`, `mcr`, `vc`, `vcr`, `vmc`, `vmcr`<br>**Conditional:** `m`, `v`, `vm`, `pmr --mags m`/`v`/`vm` use only the Metalink custom taxonomy lineage file instead of the full DB | ~35 GB<br>~79 GB<br>~256 GB<br>~652 GB | ~15 GB<br>~60 GB<br>~240 GB<br>~640 GB |
+| Metalink-customized Kraken2 function DB (LCFH)<br>`kraken2_function_db` | v20250930 / `kraken2_16GB`<br>v20250930 / `kraken2_raw` (default) | **Default:** full DB for function classification in `r`, `c`, `cr`, `mc`, `mcr`, `vc`, `vcr`, `vmc`, `vmcr`<br>**Conditional:** `m`, `vm`, `pmr --mags m`/`vm` need the full DB with `MAGs_function_classify_method = kraken2`; with `emapper`, only the Metalink custom LCFH lineage file is needed | ~29 GB<br>~74 GB | ~15 GB<br>~60 GB |
+| **Metalink-customized lineage files** (unified taxonomy + LCFH)<br>`kraken2_lineage` | v20250930 | **Default:** lineage-only files for `m`, `v`, `vm`, `pmr --mags m`/`v`/`vm`<br> | ~70 MB | — |
+| Metalink-customized CAT/BAT databases<br>`cat_pack_db` | v20250930 | **Default:** virus taxonomy in `v`, `vc`, `vcr`, `vm`, `vmc`, `vmcr`, `pmr --mags v`/`vm`<br>**Conditional:** contig taxonomy with `CAT_pack`; mMAG taxonomy with `BAT` | ~198 GB | — |
+| eggNOG-mapper<br>`eggnog_db` | v5.0.2 | **Default:** mMAG function in `m`, `mc`, `mcr`, `vm`, `vmc`, `vmcr`, `pmr --mags m`/`vm`<br>**Conditional:** read/contig function with `emapper` | ~59 GB | — |
+| geNomad<br>`genomad_db` | v1.9 | **Default:** virus identification with `genomad`<br>**Conditional:** `genomad_vs_vb`; adding custom mMAGs to an iPHoP host database | ~1.4 GB | — |
+| CheckV<br>`checkv_db` | v1.5 | **Default:** `v`, `vc`, `vcr`, `vm`, `vmc`, `vmcr`, `pmr --mags v`/`vm` | ~6.4 GB | — |
+| VirSorter2<br>`virsorter2_db` | v2.2.4 | **Conditional:** virus identification with `vs_vb` or `genomad_vs_vb` | ~12 GB | — |
+| VIBRANT<br>`vibrant_db` | v1.2.1 | **Default:** virus modes under every identification method, including annotation, AMG summaries, and visualization | ~8.0 GB | — |
+| iPHoP<br>`iphop_db` | Jun_2025_pub_rw | **Default:** sample-level host prediction in virus modes<br>**Conditional:** project-level iPHoP with `--run-project` | ~294 GB | — |
 
-| Config key | Database | Version / note | Expected path / files |
-|------------|----------|----------------|-----------------------|
-| `kraken2_taxonomy_db` | Metalink kraken2 taxonomy DB | v20250930 | `kraken2_taxonomy_db/v20250930/kraken2_raw/` |
-| `kraken2_function_db` | Metalink kraken2 function DB (LCFH) | v20250930 | `kraken2_function_db/v20250930/kraken2_raw/` |
-| `cat_pack_db` | Metalink-customized CAT/BAT databases (GTDB-NCBI-ICTV + ICTV) | v20250930 | `cat_pack_db/v20250930/` |
-| `eggnog_db` | eggNOG-mapper | v5.0.2 | `eggnog_db/v5.0.2/` |
-| `genomad_db` | geNomad | v1.9 | `genomad_db/genomad_db_v1.9/` |
-| `checkv_db` | CheckV | v1.5 | `checkv_db/checkv-db-v1.5/` |
-| `virsorter2_db` | VirSorter2 | v2.2.4 | `virsorter2_db/v2.2.4/` |
-| `vibrant_db` | VIBRANT | v1.2.1 | `vibrant_db/v1.2.1/` |
-| `iphop_db` | iPHoP | Jun_2025_pub_rw | `iphop_db/Jun_2025_pub_rw/` |
-| `gtdbtk_db` | GTDB-Tk | R226 | `gtdbtk_db/R226/` |
-| `checkm2_db` | CheckM2 | v1.1.0 | `checkm2_db/v1.1.0/uniref100.KO.1.dmnd` |
-| `checkm_db`— (set via `checkm data setRoot`) | CheckM | 2015_01_16 | `checkm_db/checkm_data_2015_01_16/` |
 
 #### Quick setup
 
@@ -443,27 +463,11 @@ Or download only selected databases by listing comma-separated names:
 metalink download-database -d db_dir --databases kraken2_taxonomy,kraken2_function,cat_pack_db
 ```
 
-Approximate disk and memory requirements (Metalink-built: v20250930; third-party: versions as shipped by `metalink download-database`):
+For `m`, `v`, `vm`, and `pmr` under default settings, download the lightweight alternative (**Metalink custom unified-taxonomy and LCFH lineage files**) instead of the full Kraken2 archives:
 
-| Database | Variant | Disk space | kraken2 RAM |
-|----------|---------|-----------|-------------|
-| kraken2 + bracken taxonomy DB | `kraken2_16GB` | ~35 GB | ~15 GB |
-| kraken2 + bracken taxonomy DB | `kraken2_64GB` | ~79 GB | ~60 GB |
-| kraken2 + bracken taxonomy DB | `kraken2_256GB` | ~256 GB | ~240 GB |
-| kraken2 + bracken taxonomy DB | `kraken2_raw` (default) | ~652 GB | ~640 GB |
-| kraken2 function DB (LCFH) | `kraken2_16GB` | ~29 GB | ~15 GB |
-| kraken2 function DB (LCFH) | `kraken2_raw` (default) | ~74 GB | ~60 GB |
-| CAT_pack DB | — | ~198 GB | — |
-| eggNOG-mapper DB | v5.0.2 | ~59 GB | — |
-| GTDB-Tk DB | R226 | ~139 GB | — |
-| CheckM2 DB | v1.1.0 | ~2.9 GB | — |
-| CheckM DB | 2015_01_16 | ~1.4 GB | — |
-| CheckV DB | v1.5 | ~6.4 GB | — |
-| geNomad DB | v1.9 | ~1.4 GB | — |
-| VirSorter2 DB | v2.2.4 | ~12 GB | — |
-| VIBRANT DB | v1.2.1 | ~8.0 GB | — |
-| iPHoP DB | Jun_2025_pub_rw | ~294 GB | — |
-
+```bash
+metalink download-database -d db_dir --databases kraken2_lineage
+```
 
 **2. Choose Kraken2 database sizes (optional)**
 
@@ -534,7 +538,7 @@ aria2c -c \
 #    First do a dry run (-n; -p prints the shell commands): the job list must
 #    contain ONLY setup_kraken2_function. If download_kraken2_function appears,
 #    the archive is not at the expected path — fix that before the real run.
-conda activate metalink-0.5.0
+conda activate metalink-0.5.5
 metalink download-database -d db_dir --databases kraken2_function --kraken2-function-db-size kraken2_16GB -pn # dry run
 metalink download-database -d db_dir --databases kraken2_function --kraken2-function-db-size kraken2_16GB
 ```
@@ -557,23 +561,14 @@ Download URLs of the Metalink-built databases (bundle v20250930); append `.md5` 
 - **Standard layout + a non-default kraken2 size** (e.g. `kraken2_16GB`): if `.metalink_db_sizes.yaml` records the downloaded size, Metalink detects it automatically. Otherwise set `Directory.database.kraken2_taxonomy_db_size: kraken2_16GB` (and/or `kraken2_function_db_size`) explicitly. If neither an explicit config value nor a recorded size is available, Metalink falls back to `kraken2_raw`.
 - **Any other location**: set the individual database entries as absolute paths (see [Custom paths](#custom-paths)).
 
-When syncing from another machine, prefer copying the **archives** (`.tar.gz`) rather than extracted trees: you can then drop them into `DBDIR/downloads/` and use the manual-download flow above, which gives you md5 verification and correct extraction for free. If you sync extracted files instead, make sure the database versions match the bundle pinned to your Metalink release (v20250930 for Metalink 0.5.0) — databases built for older releases may be silently incompatible.
-
-#### Which databases do I need?
-
-- **All modes** need the Metalink kraken2 taxonomy DB, kraken2 function DB, and the corresponding lineage files.
-- **Modes involving contig taxonomy** (`c`, `cr`) use kraken2 by default for both contig taxonomy and function and need no extra database; the CAT databases are only required when `contigs_taxonomy_classify_method = CAT_pack`, and the eggNOG-mapper database only when `*_function_classify_method = emapper`.
-- **Binning and MAG modes** (`b`, `m`, `mc`, `mcr`, `vm`, `vmc`, `vmcr`, `pmr --mags m`/`vm`) need the CheckM2 database. The CheckM database is only required with `--bin-quality-method checkm_checkm2`. MAG taxonomy additionally needs the GTDB-Tk database under the default `MAGs_taxonomy_classify_method = gtdbtk` (not needed with `BAT`, which uses the CAT databases instead). The eggNOG-mapper database is required under the default `MAGs_function_classify_method = emapper` (not needed with `kraken2`).
-- **Virus modes** (`v`, `vc`, `vcr`, `vm`, `vmc`, `vmcr`, and `pmr --mags v`/`vm`) additionally need geNomad, VirSorter2, VIBRANT, CheckV, and iPHoP databases.
-
-If you do not plan to run a tool, you can skip its database.
+When syncing from another machine, prefer copying the **archives** (`.tar.gz`) rather than extracted trees: you can then drop them into `DBDIR/downloads/` and use the manual-download flow above, which gives you md5 verification and correct extraction for free. If you sync extracted files instead, make sure the database versions match the bundle pinned to your Metalink release (v20250930 for Metalink 0.5.5) — databases built for older releases may be silently incompatible.
 
 ---
 
 
 ## Input File Formats
 
-Metalink uses a TSV (tab-separated values) file to define all samples, supporting both **paired-end** and **single-end** reads. You can download and edit the [sample.tsv](sample.tsv) template, which contains five samples and the columns used by different read types, skip levels, and multi-sample binning.
+Metalink uses an input sample sheet (`sample.tsv`) in TSV (tab-separated values) format to define all samples, supporting both **paired-end** and **single-end** reads. You can download and edit the [sample.tsv](sample.tsv) template, which contains five samples and the columns used by different read types, skip levels, and multi-sample binning.
 
 ### Paired-end Format
 
@@ -602,7 +597,7 @@ For single-end or long-read samples, use a `read_s` column instead of `read_1`/`
 
 > [!IMPORTANT]
 >- Supports `.fastq.gz` and `.fq.gz` extensions.
->- The input TSV is validated when the workflow starts: it must be tab-separated, contain a `sample` column plus the columns required by your read type and skip-level (`read_1`/`read_2` for paired, `read_s` for single-end/long reads, `contig_file` for skip-level ≥ 2, `mMAG_dir` for skip-level ≥ 3), and required columns must not be empty.
+>- The input sample sheet (`sample.tsv`) is validated when the workflow starts: it must be tab-separated, contain a `sample` column plus the columns required by your read type and skip-level (`read_1`/`read_2` for paired, `read_s` for single-end/long reads, `contig_file` for skip-level ≥ 2, `mMAG_dir` for skip-level ≥ 3), and required columns must not be empty. At skip-level 3, `pmr --mags m` does not require `contig_file`, and v-only modes do not require `mMAG_dir`.
 >- Sample names, and headers of all FASTA files (contigs, MAGs), must **not** contain `---` (reserved as the internal `sample---contig` / `genome---ORF` delimiter);.
 >- MAG directories should contain `.fa` files.
 >- For skip-level 3, contig IDs in MAG files must match those in the original contigs file. Custom mMAG collections in `pmr` are exempt from this matching requirement (see [Custom mMAG collections in pmr](#advanced-skip-level-use-cases)), but contig IDs of MAGs must be unique both within each `mMAG_dir` and across all `mMAG_dir`s used in the project.
@@ -660,8 +655,9 @@ Steps:
 9. MAG quality assessment in the base chain, selected with `--bin-quality-method checkm2|checkm_checkm2`, corresponding to `Params_b_sample.06_bin_checkm.quality_method` in the config:
    - `checkm2` (default): required by Binette and also supported for MetaWRAP; used for external MAG assessment, dRep genome information, and downstream quality gates.
    - `checkm_checkm2`: available only with MetaWRAP refinement; CheckM controls refinement, completeness/contamination thresholds, and dRep genome information, while CheckM2 reports are additionally produced for manual verification.
-10. Depth estimation with CoverM for the base workflow and BAM-backed binning; strobealign AEMB is also available for supported multi-sample binners
-11. Pyrodigal gene prediction on contigs and bins
+10. GUNC chimerism detection (default enabled): runs after CheckM2 in both `b-binning` and `b-pass_binning` chains. Bins not pass GUNC are excluded from downstream MAG analysis. Disable with `--bin-gunc-skip` or `Params_b_sample.06_bin_gunc.enable: false`.
+11. Depth estimation with CoverM for the base workflow and BAM-backed binning; strobealign AEMB is also available for supported multi-sample binners
+12. Pyrodigal gene prediction on contigs and bins
 
 #### `c` — Contig Analysis
 
@@ -709,7 +705,7 @@ These extend `m` with contig and/or read analysis at sample level. The mcr mode 
 #### `v` — vMAG Analysis
 
 Additional steps:
-- Viral identification (geNomad, or VirSorter2 + CheckV + VIBRANT, or union)
+- Viral identification (geNomad by default; VirSorter2 + CheckV + VIBRANT or union available as options)
 - Prophage prediction (Modified ViWrap scripts)
 - Viral contig taxonomy (CAT_pack)
 - Viral read mapping and coverage (minibwa / bwa-mem2 / bwa mem / strobealign + SAMtools)
@@ -758,15 +754,13 @@ Metalink modes form a progressive hierarchy. Because the workflow is built on Sn
 
 #### Mapping rate as a guide for mode selection
 
-BAM-backed runs produce a project-level mapping summary (one row per sample) and a summary figure:
-
-- `b` mode: `results/b-project/04_bam_summary/{project}.bam_mapping_summary.tsv` / `.pdf`
-- `pmr --mags m` / `v` / `vm` with `--pmr-depth-source bam`: `results/pmr_{m,v,vm}-project/04_bam_summary/{project}.bam_mapping_summary.tsv` / `.pdf`
+After running `metalink b -i sample.tsv --run-project`, the project-level mapping summary (one row per sample) and summary figure are written to `results/b-project/04_bam_summary/{project}.bam_mapping_summary.tsv` and `.pdf`, respectively. For `metalink pmr --mags m --pmr-depth-source bam -i sample.tsv --run-project`, the corresponding files are `results/pmr_m-project/04_bam_summary/{project}.bam_mapping_summary.tsv` and `.pdf`.
 
 If you are not yet familiar with your data, the `mapping_rate` column offers a suggested reference (not a strict rule) for how to continue:
 
-- **Mapping rate ≥ 95%**: most reads are assembled into contigs — contig-based modes (`c`, `mc`, `vc`) already give an accurate community profile.
-- **Mapping rate < 80%, especially < 50%**: a substantial fraction of reads never made it into assemblies. Use read-inclusive integrated modes (`cr`, `vcr`, `mcr`, `vmcr`) so the unassembled fraction is still profiled at read level.
+- **Mapping rate ≥ 95%**: most reads are assembled into contigs — contig-based modes (`c`, `mc`, `vc`) are usually sufficient.
+- **Mapping rate 50–95%**: a substantial fraction of reads may be unassembled — read-inclusive modes (`r`, `cr`, `mcr`, `vcr`, `vmcr`) are recommended so that unassembled reads are also profiled.
+- **Mapping rate < 50%**: most reads are unassembled — read-inclusive modes are strongly recommended.
 
 The summary PDF shows the sorted per-sample mapping-rate curve and the number of samples in the `<50 / 50–80 / 80–95 / ≥95` bins, so you can judge at a glance how many samples meet the threshold.
 
@@ -842,6 +836,42 @@ metalink c -i sample.tsv -d db_dir -w out_dir -j 4 --run-project --target-stage 
 
 Each non-`all` stage merges its classification results with contig depth to produce abundance profiles. See [Contig mode (`c`) sample layout](#contig-mode-c-sample-layout-extends-b) for the full file layout of these stage-specific outputs.
 
+#### Standalone Taxonomy and Function Classification
+
+For read- or contig-level profiling with `--target-stage taxonomy`, only the taxonomy Kraken2 database and its lineage file are required. With `--target-stage function`, only the function Kraken2 database and its lineage file are required. Third-party databases such as GTDB-Tk, CheckM2, eggNOG, and the virus tools are not required for these `r`/`c` profiling endpoints; use the commands shown in the preceding `r` and `c` sections.
+
+To annotate your own sequences without calculating abundance profiles, call Kraken2 directly as follows.
+
+**Taxonomy-only classification**
+
+```bash
+kraken2 --threads 40 \
+    --db db_dir/kraken2_taxonomy_db/v20250930/kraken2_raw/ \
+    --use-names \
+    --confidence 0.7 \
+    --report tax.report.tsv \
+    contigs.fna > tax.annotations.tsv
+```
+
+`tax.report.tsv` is the summary report. `tax.annotations.tsv` contains per-sequence classifications: column 2 is the sequence ID, and column 3 is the assigned taxon name with its taxid. The taxid-to-taxonomy mapping is stored in `db_dir/kraken2_taxonomy_db/v20250930/kraken2_raw/taxonomy/taxid_tax_lineage.tsv.gz`.
+
+**Function-only classification**
+
+Predict ORFs with Pyrodigal, then classify their nucleotide sequences against the Metalink LCFH database:
+
+```bash
+pyrodigal -i contigs.fna -d genes.ffn -a genes.faa -p meta
+
+kraken2 --threads 40 \
+    --db db_dir/kraken2_function_db/v20250930/kraken2_raw/ \
+    --use-names \
+    --confidence 0.05 \
+    --report fun.report.tsv \
+    genes.ffn > fun.annotations.tsv
+```
+
+`fun.report.tsv` is the summary report. `fun.annotations.tsv` contains per-sequence classifications: column 2 is the sequence ID, and column 3 is the assigned KO with its funid in the LCFH hierarchy, although Kraken2 labels it as taxid. The funid-to-KO mapping is stored in `db_dir/kraken2_function_db/v20250930/kraken2_raw/taxonomy/taxid_fun_lineage.tsv.gz`.
+
 #### `v` vs `vm`: iPHoP Host Prediction Strategies
 
 The most important difference between `v` (viral-only) and `vm` (viral + microbial) modes is **iPHoP host prediction configuration**:
@@ -874,7 +904,7 @@ The `pmr` mode is structurally different from all other modes:
 
 | `--mags` | MAG reference | Chains | Output directories | Cross-sample abundance matrix |
 |----------|---------------|--------|--------------------|-------------------------------|
-| `m` (default) | Project-level dRep ANI 95% mMAGs | b + m-s + m-p + pmr_m | `results/pmr_m-sample/`, `results/pmr_m-project/` | `mMAG_species_abundance_matrix.tsv` |
+| `m` (default) | Project-level dRep mMAGs at the ANI level selected by `--pmr-drep-ani` (default 95%) | b + m-s + m-p + pmr_m | `results/pmr_m-sample/`, `results/pmr_m-project/` | `mMAG_species_abundance_matrix.tsv` |
 | `v` | Project-level vClust ANI 95% vMAGs | b + v-s + v-p + pmr_v | `results/pmr_v-sample/`, `results/pmr_v-project/` | `vMAG_species_abundance_matrix.tsv` |
 | `vm` | mMAGs and vMAGs combined into one reference | b + v-s + v-p + m-s + m-p + pmr_vm | `results/pmr_vm-sample/`, `results/pmr_vm-project/` | `mMAG_vMAG_species_abundance_matrix.tsv` |
 
@@ -911,6 +941,65 @@ metalink pmr --mags v -i sample.tsv -d db_dir -w out_dir -j 4 --run-project
 metalink pmr --mags vm -i sample.tsv -d db_dir -w out_dir -j 4 --run-project
 ```
 
+<a id="pmr-metagenomic-metatranscriptomic-example"></a>
+##### End-to-end example: metagenomic MAGs to metatranscriptomic read mapping
+
+This example uses `pmr --mags m` in two consecutive runs:
+
+1. Build a project-level non-redundant mMAG reference from all metagenomic samples and map the metagenomic reads to that reference.
+2. Reuse the resulting mMAGs as the reference for metatranscriptomic read mapping. With `--skip-level 3`, Metalink skips trimming, assembly, and binning, so provide clean, rRNA-depleted metatranscriptomic reads.
+
+**Step 1: metagenomic analysis and mMAG reference construction**
+
+The tab-separated `sample.MetaG.list` contains the metagenomic samples and their paired-end reads:
+
+```text
+sample	read_1	read_2
+MetaG_sample1	/path/to/MetaG_sample1_R1.fastq.gz	/path/to/MetaG_sample1_R2.fastq.gz
+MetaG_sample2	/path/to/MetaG_sample2_R1.fastq.gz	/path/to/MetaG_sample2_R2.fastq.gz
+```
+
+```bash
+metalink pmr \
+  --mags m \
+  --pmr-depth-source bam \
+  --gene-depth-source orf \
+  --delete-bam \
+  --binning-depth-source aemb \
+  --binning-tools m-metabat2,m-maxbin2,m-concoct,m-metabinner,m-semibin2,m-vamb \
+  --read-type paired \
+  -i sample.MetaG.list \
+  --db-dir /data/database/metalink_db \
+  -w ./MetaG/ \
+  --verbose --run-project -p -j 30 --ri -k \
+  > Metalink_MetaG.log 2>&1
+```
+
+**Step 2: metatranscriptomic read mapping to the metagenomic mMAGs**
+
+In `sample.MetaT.list`, set `read_1` and `read_2` to the clean, rRNA-depleted metatranscriptomic reads, and set `mMAG_dir` to a directory containing the `.fa` mMAG files generated in Step 1. To reuse the default project-level 95% ANI dereplicated reference, use `./MetaG/results/m-project/01_drep_project_95/{project}/dereplicated_genomes/`, replacing `{project}` with the project name; with `--pmr-drep-ani 99`, use `01_drep_project_99` instead. Multiple samples may point to the same mMAG directory. For `pmr --mags m --skip-level 3`, `contig_file` is not required.
+
+```text
+sample	read_1	read_2	mMAG_dir
+MetaT_sample1	/path/to/MetaT_sample1_R1.fastq.gz	/path/to/MetaT_sample1_R2.fastq.gz	/path/to/metagenomic_mags/
+MetaT_sample2	/path/to/MetaT_sample2_R1.fastq.gz	/path/to/MetaT_sample2_R2.fastq.gz	/path/to/metagenomic_mags/
+```
+
+```bash
+metalink pmr \
+  --mags m \
+  --skip-level 3 \
+  --pmr-depth-source bam \
+  --gene-depth-source orf \
+  --delete-bam \
+  --read-type paired \
+  -i sample.MetaT.list \
+  --db-dir /data/database/metalink_db \
+  -w ./MetaT/ \
+  --verbose --run-project -p -j 30 --ri -k \
+  > Metalink_MetaT.log 2>&1
+```
+
 ### Skip-Level: Reusing Pre-Computed Results
 
 Use `--skip-level` (0–3) to skip upstream steps if you already have pre-computed results:
@@ -927,7 +1016,7 @@ Here, **clean reads** refers to reads that you consider already trimmed; at `--s
 > [!NOTE]
 > - The choice of `--read-type` determines both the trimming tool and the allowed assembler at skip-level `0` and `1`.
 > - When using externally assembled contigs, the FASTA requirements in [Input File Formats](#input-file-formats) apply: contig IDs must not contain `---` (reserved as internal delimiter), and MAG contig IDs must match the original contigs file when skip-level `3` is used.
-> - For `v`/`vc`/`vcr` and `pmr --mags v`, skip-level `3` is equivalent to skip-level `2` (these modes do not use mMAGs).
+> - For `v`/`vc`/`vcr` and `pmr --mags v`, skip-level `3` has the same input requirements as skip-level `2` (these modes do not use mMAGs).
 > - Virus prediction and annotation (geNomad, VirSorter2, VIBRANT, CheckV, iPHoP, viral taxonomy/function annotation) are **not** affected by `--skip-level`: they always run, and there is currently no option to supply pre-computed vMAGs.
 
 #### Advanced skip-level use cases
@@ -939,32 +1028,34 @@ Metalink's built-in assembler (MEGAHIT, SPAdes, and metaFlye) and binner combina
 | **Hybrid assembly** (2nd-gen + 3rd-gen mixed) | `2` | Pre-assembled contigs (from external hybrid assembler) + clean reads (paired or long reads) | Any (`c`, `m`, `mc`, `mcr`, etc.) | Skips trimming and assembly; runs mapping, binning, annotation, and MAGs/contigs/reads taxonomy/function annotation and project-level aggregation |
 | **Long-read binning** | `3` | Pre-binned MAGs (from external binner) + contigs (from external assembler) + clean reads | Any (`m`, `mc`, `mcr`, etc.) | Skips trimming, assembly, and binning; runs MAGs/contigs/reads taxonomy/function annotation and project-level aggregation |
 | **Metatranscriptome read mapping to MAGs** | `3` | Pre-binned mMAGs (from external binner) + metatranscriptome reads | `pmr` | Skips trimming, assembly, and binning; maps reads to provided mMAGs and performs project-level MAG + read analysis |
-| **External/custom mMAG collections across samples** | `3` | Reads + contigs + custom mMAG directory (shared or per-sample) | `pmr --mags m`/`vm` | Analyzes a user-supplied mMAG collection across all samples (see below) |
+| **External/custom mMAG collections across samples** | `3` | Reads + custom mMAG directory (shared or per-sample); contigs also required for `vm` virus identification | `pmr --mags m`/`vm` | Analyzes a user-supplied mMAG collection across all samples without base contig mapping or base CoverM (see below) |
 
-**Custom mMAG collections in `pmr` (`--mags m`/`vm`)**: unlike the other MAG modes, where each sample's `mMAG_dir` should hold mMAGs binned from that sample, `pmr` allows mMAGs from **any source** — e.g. a reference genome collection or a mixed set of mMAGs — placed in one or several directories, even shared by all samples. mMAG abundance in `pmr` comes from mapping reads directly against the project-level mMAG reference, so mMAG contigs do **not** need to originate from the corresponding sample's contigs. The only constraint: **contig IDs must be unique across the mMAGs within one directory** (duplicate IDs would collide when the genomes are concatenated into the mapping reference). The mMAGs are still quality-controlled (CheckM2 and/or CheckM) and dereplicated (dRep ANI 95%, project-level) before analysis, so a collection shared across samples is analyzed as one consistent genome set.
+**Metatranscriptome read mapping to MAGs:** <a href="#pmr-metagenomic-metatranscriptomic-example">see the end-to-end metagenomic and metatranscriptomic example</a>.
+
+**Custom mMAG collections in `pmr` (`--mags m`/`vm`)**: unlike the other MAG modes, where each sample's `mMAG_dir` should hold mMAGs binned from that sample, `pmr` allows mMAGs from **any source** — e.g. a reference genome collection or a mixed set of mMAGs — placed in one or several directories, even shared by all samples. mMAG abundance in `pmr` comes from mapping reads directly against the project-level mMAG reference, so mMAG contigs do **not** need to originate from the corresponding sample's contigs. The only constraint: **contig IDs must be unique across the mMAGs within one directory** (duplicate IDs would collide when the genomes are concatenated into the mapping reference). At skip-level 3, `pmr --mags m` omits `contig_file`; `pmr --mags v`/`pmr --mags vm` use contigs for virus identification. The mMAGs are quality-controlled (CheckM2 and/or CheckM) and dereplicated (project-level dRep at the ANI level selected by `--pmr-drep-ani`, default 95%) before analysis, so a collection shared across samples is analyzed as one consistent genome set.
 
 > [!Note]
 > - This flexibility applies to **mMAGs only**. vMAGs are always produced by Metalink's own viral identification chain (geNomad/VirSorter2/VIBRANT → CheckV → vRhyme → vClust) and cannot be supplied externally on the current version.
 
 > [!TIP]
-> - For hybrid assembly, generate contigs with your preferred tool, then supply them in the TSV's `contig_file` column and run with `--skip-level 2`.
+> - For hybrid assembly, generate contigs with your preferred tool, then supply them in the `contig_file` column of `sample.tsv` and run with `--skip-level 2`.
 > - For metatranscriptomes, rRNA should be removed.
-> - For `--skip-level 3`, place each sample's MAG directory (with existing MAGs) in the `mMAG_dir` column of the TSV. (Exception: in `pmr` `--mags m`/`vm` this may instead be a custom mMAG collection from any source — see the paragraph above.)
+> - For `--skip-level 3`, place each sample's MAG directory (with existing MAGs) in the `mMAG_dir` column of `sample.tsv`. (Exception: in `pmr` `--mags m`/`vm` this may instead be a custom mMAG collection from any source — see the paragraph above.)
 
 
 **Skip-level 1 example** (pre-trimmed reads):
 
 ```bash
-# Provide clean FASTQ paths in the TSV (or reuse from previous Metalink run)
-metalink c -i samples_clean.tsv -d db_dir -w out_dir --skip-level 1 -j 4 --run-project
+# Provide clean FASTQ paths in sample.tsv (or reuse from previous Metalink run)
+metalink c -i sample.tsv -d db_dir -w out_dir --skip-level 1 -j 4 --run-project
 ```
 
 **Skip-level 2 example** (pre-assembled contigs):
 
 ```bash
-# TSV format: sample  read_1  read_2  contig_file
+# sample.tsv format: sample  read_1  read_2  contig_file
 # Column `contig_file` must contain contig paths
-metalink c -i samples_with_contigs.tsv -d db_dir -w out_dir --skip-level 2 -j 4 --run-project
+metalink c -i sample.tsv -d db_dir -w out_dir --skip-level 2 -j 4 --run-project
 ```
 
 **Skip-level 2 example** (metatranscriptome contigs assembled externally):
@@ -972,8 +1063,8 @@ metalink c -i samples_with_contigs.tsv -d db_dir -w out_dir --skip-level 2 -j 4 
 ```bash
 # Assemble metatranscriptomes externally (e.g., Trinity),
 # then supply contigs to Metalink for taxonomy/function annotation.
-# TSV: sample  read_1  read_2  contig_file
-metalink c -i mt_samples_with_contigs.tsv -d db_dir -w out_dir --skip-level 2 --read-type paired -j 4 --run-project
+# sample.tsv: sample  read_1  read_2  contig_file
+metalink c -i sample.tsv -d db_dir -w out_dir --skip-level 2 --read-type paired -j 4 --run-project
 ```
 
 > [!NOTE]
@@ -984,25 +1075,22 @@ metalink c -i mt_samples_with_contigs.tsv -d db_dir -w out_dir --skip-level 2 --
 ```bash
 # Assemble mixed short and long reads externally,
 # then supply the hybrid contigs to Metalink for downstream analysis.
-# TSV: sample  read_1  read_2  contig_file
-metalink mc -i hybrid_samples.tsv -d db_dir -w out_dir --skip-level 2 --read-type paired -j 4 --run-project
+# sample.tsv: sample  read_1  read_2  contig_file
+metalink mc -i sample.tsv -d db_dir -w out_dir --skip-level 2 --read-type paired -j 4 --run-project
 ```
 
 **Skip-level 3 example** (pre-binned MAGs):
 
 ```bash
-# TSV format: sample  read_1  read_2  contig_file  mMAG_dir/
+# sample.tsv format: sample  read_1  read_2  contig_file  mMAG_dir/
 # Column `mMAG_dir` must contain paths of MAGs of each sample
-metalink vmcr -i samples_with_mags.tsv -d db_dir -w out_dir --skip-level 3 -j 4 --run-project
+metalink vmcr -i sample.tsv -d db_dir -w out_dir --skip-level 3 -j 4 --run-project
 ```
 
 **Skip-level 3 example** (metatranscriptome reads mapped to pre-existing MAGs):
 
-```bash
-# Map metatranscriptome reads to MAGs recovered from a matching metagenomic sample.
-# TSV: sample  read_1  read_2  contig_file  mMAG_dir/
-metalink pmr -i mt_samples_with_mags.tsv -d db_dir -w out_dir --skip-level 3 --read-type paired -j 4 --run-project
-```
+See the <a href="#pmr-metagenomic-metatranscriptomic-example">end-to-end metagenomic and metatranscriptomic example</a> for the complete two-step workflow, input-file formats, and commands.
+
 ### Read Type
 #### Read Type Behavior
 
@@ -1034,10 +1122,10 @@ All modes support paired-end short reads via `--read-type paired`.
 
 ```bash
 # Paired-end with custom contig length threshold
-metalink c -i pe_sample.tsv -d db_dir -w out_dir --read-type paired --contigs-depth-min-contig-length 1000 -j 4 --run-project
+metalink c -i sample.tsv -d db_dir -w out_dir --read-type paired --contigs-depth-min-contig-length 1000 -j 4 --run-project
 
 # Paired-end read-only profiling
-metalink r -i pe_sample.tsv -d db_dir -w out_dir --read-type paired -j 4 --run-project
+metalink r -i sample.tsv -d db_dir -w out_dir --read-type paired -j 4 --run-project
 ```
 
 #### Single-End Data
@@ -1046,10 +1134,10 @@ All modes support single-end short reads via `--read-type single`.
 
 ```bash
 # Single-end with custom contig length threshold
-metalink c -i se_sample.tsv -d db_dir -w out_dir --read-type single --contigs-depth-min-contig-length 1000 -j 4 --run-project
+metalink c -i sample.tsv -d db_dir -w out_dir --read-type single --contigs-depth-min-contig-length 1000 -j 4 --run-project
 
 # Single-end read-only profiling
-metalink r -i se_sample.tsv -d db_dir -w out_dir --read-type single -j 4 --run-project
+metalink r -i sample.tsv -d db_dir -w out_dir --read-type single -j 4 --run-project
 ```
 
 #### Long-Read Data
@@ -1058,7 +1146,7 @@ The 3rd-generation long reads (PacBio and Oxford Nanopore) are supported via ded
 
 ```bash
 # PacBio HiFi assembly + contig analysis
-metalink c -i pacbio_sample.tsv -d db_dir -w out_dir --read-type pacbio-hifi -j 4 --run-project
+metalink c -i sample.tsv -d db_dir -w out_dir --read-type pacbio-hifi -j 4 --run-project
 ```
 
 > [!NOTE]
@@ -1075,10 +1163,10 @@ Metalink supports metatranscriptomic analysis via the `c`, `cr`, `r`, `v`, `vc`,
 
 ```bash
 # Paired-end metatranscriptome
-metalink r -i mt_samples_rrnaremoved.tsv -d db_dir -w out_dir --read-type paired-rna -j 4
+metalink r -i sample.tsv -d db_dir -w out_dir --read-type paired-rna -j 4
 
 # Single-end metatranscriptome
-metalink r -i mt_samples_rrnaremoved.tsv -d db_dir -w out_dir --read-type single-rna -j 4
+metalink r -i sample.tsv -d db_dir -w out_dir --read-type single-rna -j 4
 ```
 
 > [!IMPORTANT]
@@ -1134,7 +1222,7 @@ metalink c -c config/config.c.manually.yaml --contigs-depth-min-contig-length 10
 |-----------|-------------|---------------|
 | `--read-type` | `paired`, `single`, `paired-rna`, `single-rna`, `pacbio-raw`, `pacbio-corr`, `pacbio-hifi`, `nano-raw`, `nano-corr`, `nano-hq` | `paired` (default) |
 | `--skip-level` | 0, 1, 2, or 3 | 0 (default) |
-| `-i, --input-tsv` | Sample sheet TSV | Required unless `-c` is used |
+| `-i, --input-tsv` | Input sample sheet (`sample.tsv`) | Required unless `-c` is used |
 | `-d, --db-dir` | Database root directory | Optional; defaults to the `DBDIR` value from the config template |
 | `-w, --working-dir` | Working/output directory | Optional; defaults to `.` (current directory) |
 | `--jobs, -j` | Max parallel jobs/cores (local: total concurrent threads; cluster: submitted jobs) | Number of CPU cores |
@@ -1241,7 +1329,7 @@ metalink b -i sample.tsv -d db_dir -w out_dir -j 4 \
 
 > [!IMPORTANT]
 > **Binning and refinement requirements**
-> - **Grouping**: Add a non-empty `binning_group` column to the input TSV for any `m-/c-` selection. With `m-`, each sample keeps its own assembly, but reads from all samples in the group are mapped to that assembly to build multi-sample coverage profiles. With `c-`, contigs from the group are concatenated before one shared binning run, and the resulting bins are mapped back to individual samples.
+> - **Grouping**: Add a non-empty `binning_group` column to `sample.tsv` for any `m-/c-` selection. With `m-`, each sample keeps its own assembly, but reads from all samples in the group are mapped to that assembly to build multi-sample coverage profiles. With `c-`, contigs from the group are concatenated before one shared binning run, and the resulting bins are mapped back to individual samples.
 > - **Depth sources**: The table above lists which configurations accept `bam` and `aemb`. Supported `m-/c-` configurations default to `strobealign --aemb`, which calculates coverage without BAMs. Selecting `--binning-depth-source bam` instead generates the required cross-mapping BAMs. Only `s-` reuses the existing BAM from base mode results. An `s-`-only run accepts explicit `bam` but rejects `aemb`; in mixed runs, AEMB applies only to eligible `m-/c-` configurations.
 > - **CoverM and CONCOCT**: `--binning-depth-method` and the read-level CoverM filters affect only BAM-backed depth. CONCOCT is a special case: BAM uses `samtools bedcov` to calculate fragment-level coverage, while AEMB assigns contig-level depth to those fragments. CONCOCT's BAM-native coverage does not use the CoverM method or read filters.
 > - **SemiBin2 group size**: `m-semibin2/c-semibin2` require at least five samples per `binning_group` when using AEMB. Use `bam` for smaller groups.
@@ -1273,6 +1361,8 @@ Metalink workflow is built based on Snakemake. Any valid Snakemake CLI argument 
 For how to write a profile directory (e.g., a `config.yaml` with `cluster: "sbatch ..."` or `qsub` settings), see the [Snakemake profiles documentation](https://snakemake.readthedocs.io/en/stable/executing/cli.html#profiles).
 
 #### Generating a DAG
+
+These commands generate PDF diagrams of the selected mode's processing steps and dependencies. Use `--rulegraph` to display the rules and their dependencies, or `--dag` / `--filegraph` to display file-level dependencies.
 
 In graph mode (`--dag` / `--rulegraph` / `--filegraph`), Metalink suppresses log output so that stdout is pure DOT and can be piped directly to Graphviz:
 
@@ -1321,7 +1411,7 @@ rm {work_dir}/markers/b-sample/03_mapping/s/minibwa/sample1.mk
 
 #### Deleting large intermediate files
 
-Large intermediate files are deleted per category. The five CLI flags are the quick way to control this (`--delete-bam` deletes mapping BAMs; `--keep-multi-bam`, `--keep-assembly-intermediate`, `--keep-drep-data`, `--keep-vs2-iter0` keep the respective category). They work both when generating a new config and with `-c` (runtime override for that run). **Running several modes sequentially into the same working directory is safe by default**: the BAMs are kept, so later modes reuse the existing mapping instead of re-running it. If disk space matters, simply add `--delete-bam` to the *last* mode you run into that directory.
+Large intermediate files are deleted per category. The six CLI flags are the quick way to control this (`--delete-bam` deletes mapping BAMs; `--keep-multi-bam`, `--keep-assembly-intermediate`, `--keep-binning-intermediate`, `--keep-drep-data`, `--keep-vs2-iter0` keep the respective category). They work both when generating a new config and with `-c` (runtime override for that run). **Running several modes sequentially into the same working directory is safe by default**: the BAMs are kept, so later modes reuse the existing mapping instead of re-running it. If disk space matters, simply add `--delete-bam` to the *last* mode you run into that directory.
 
 Under the hood the flags write the `keep_intermediate` mapping in `config/config.{mode}.yaml` (each key independently controls whether that category is kept), which you can also edit directly for persistent defaults. Each deletion happens only after the last consuming step, so results are never removed before they are needed:
 
@@ -1331,7 +1421,8 @@ Under the hood the flags write the `keep_intermediate` mapping in `config/config
 > | `multi_bam` | Cross-mapping BAMs used only by m-/c- binning configurations, deleted after the last depth/BAM consumer | `false` (delete) | Cross-mapping can create many large BAMs; set `true` or use `--keep-multi-bam` to retain them for inspection/reuse |
 > | `drep_data` | The `data/` working subdirectories (MASH/prodigal/checkM files) inside the sample- and project-level dRep result folders (`05_drep_eachsample_99/95`, `01_drep_project_99/95`) | `false` (delete) | Pure dRep working files, never read downstream |
 > | `vs2_iter0` | The VirSorter2 `iter-0` working directories under `v-sample/01_identification/{sample}/vs_vb_result/` | `false` (delete) | Only the small `final_*` files are results |
-> | `assembly` | Assembler-internal intermediates under `b-sample/02_assembly/` (MEGAHIT `intermediate_contigs/`, SPAdes `K*`/`corrected`/`tmp`/`misc`, Flye `00-assembly`/`10-consensus`/`20-repeat`/`30-contigger`/`40-polishing` | `false` (delete) | Assembler/binning internals, never read downstream |
+> | `assembly` | Assembler-internal intermediates under `b-sample/02_assembly/` (MEGAHIT `intermediate_contigs/`, SPAdes `K*`/`corrected`/`tmp`/`misc`, Flye `00-assembly`/`10-consensus`/`20-repeat`/`30-contigger`/`40-polishing`) | `false` (delete) | Assembler internals, never read downstream |
+> | `binning` | Binning work directories under `05_binning`, MetaWRAP `work_files`, Binette staging `input_bins` and `temporary_files`, CheckM/CheckM2 native intermediates, and GUNC `gene_calls`/temporary output | `false` (delete) | Normalized and refined bins, contig2bin tables, Binette final tables and input-bin quality reports, final quality reports, and Binette final-bin link targets are retained; set `true` or use `--keep-binning-intermediate` to retain all binning intermediates |
 
 #### Limiting kraken2 taxonomy concurrency
 
@@ -1492,7 +1583,7 @@ results/b-sample/
 │   ├── m/pairwise/assembly_{assembly_sample}/read_{read_sample}.tsv  # Group-independent cross-sample depth
 │   ├── m/{binning_group}/merged_{sample}/depth.tsv   # Combined only for m- binning configurations
 │   ├── m-semibin2/{sample}/split/split_contigs.fna.gz  # Group-independent SemiBin2 split reference
-│   ├── m-semibin2/{binning_group}/{sample}/{read_sample}.aemb.tsv  # AEMB-only abundance; BAM mode uses 03_mapping/m/pairwise BAMs directly
+│   ├── m-semibin2/{sample}/{read_sample}.aemb.tsv  # AEMB-only abundance shared across binning groups; BAM mode uses 03_mapping/m/pairwise BAMs directly
 │   ├── c/{binning_group}/{read_sample}.tsv    # Independent depth per group/read sample
 │   ├── c/{binning_group}/merged/depth.tsv     # Combined depth for contig-concatenated VAMB
 │   └── c-semibin2/{binning_group}/  # Split reference and per-read-sample AEMB abundance
@@ -1909,7 +2000,7 @@ The file follows the CAMI taxonomic profiling format with a metadata header and 
 ```
 # Taxonomic Profiling Output
 @SampleID:sample1
-@Version:0.5.0
+@Version:0.5.5
 @Ranks:superkingdom|phylum|class|order|family|genus|species|strain
 @TaxonomyID:/path/to/taxid_tax_lineage.tsv.gz
 @__program__:metalink c
@@ -2097,9 +2188,9 @@ Variants of this table:
 
 | File | Location | Rows (representative genomes) |
 |------|----------|-------------------------------|
-| `mMAG_species_abundance_matrix.tsv` | `results/pmr_m-project/04_summary/{project}/` (`pmr --mags m`) | Project-level dRep ANI 95% dereplicated mMAGs (`results/m-project/01_drep_project_95/{project}/dereplicated_genomes/`), against which all samples' reads are mapped |
+| `mMAG_species_abundance_matrix.tsv` | `results/pmr_m-project/04_summary/{project}/` (`pmr --mags m`) | Project-level dRep dereplicated mMAGs at the ANI level selected by `--pmr-drep-ani` (default 95%, `results/m-project/01_drep_project_95/{project}/dereplicated_genomes/`; 99% uses `01_drep_project_99`), against which all samples' reads are mapped |
 | `vMAG_species_abundance_matrix.tsv` | `results/pmr_v-project/04_summary/{project}/` (`pmr --mags v`) | Project-level vClust cluster representative genomes |
-| `mMAG_vMAG_species_abundance_matrix.tsv` | `results/pmr_vm-project/04_summary/{project}/` (`pmr --mags vm`) | Combined project-level dRep ANI 95% mMAGs and vClust vMAG cluster representatives, quantified jointly against one reference |
+| `mMAG_vMAG_species_abundance_matrix.tsv` | `results/pmr_vm-project/04_summary/{project}/` (`pmr --mags vm`) | Combined project-level dRep mMAGs at the ANI level selected by `--pmr-drep-ani` (default 95%) and vClust vMAG cluster representatives, quantified jointly against one reference |
 
 ### Visualization Outputs
 
@@ -2137,7 +2228,7 @@ Metalink applies the following bin-refinement optimizations automatically during
 
 ### Q: Can I use pre-trimmed reads, pre-assembled contigs, or pre-binned MAGs?
 
-Yes. Use `--skip-level 1` (pre-trimmed reads), `--skip-level 2` (pre-assembled contigs in the `contig_file` TSV column), or `--skip-level 3` (pre-binned MAGs in the `mMAG_dir` TSV column). See [Skip-Level: Reusing Pre-Computed Results](#skip-level-reusing-pre-computed-results).
+Yes. Use `--skip-level 1` (pre-trimmed reads), `--skip-level 2` (pre-assembled contigs in the `contig_file` column of `sample.tsv`), or `--skip-level 3` (pre-binned MAGs in the `mMAG_dir` column of `sample.tsv`). See [Skip-Level: Reusing Pre-Computed Results](#skip-level-reusing-pre-computed-results).
 
 ### Q: How do I choose the kraken2 confidence thresholds for taxonomic and functional classification?
 
@@ -2191,7 +2282,7 @@ Memory requirements vary by mode and dataset size:
 - **Kraken2 taxonomic database**: ~16/64/256 GB RAM for the `kraken2_16GB`/`kraken2_64GB`/`kraken2_256GB` variants (kraken2 loads the database into RAM; the bundled bracken files only add disk usage, not kraken2 RAM); `kraken2_raw` needs hundreds of GB
 - **Kraken2 functional database**: ~16 GB RAM for the `kraken2_16GB` variant; `kraken2_raw` needs RAM comparable to its on-disk size
 
-See the database size table in [Quick setup](#quick-setup) for the exact disk space each database variant occupies.
+See the database table in [Which databases do I need?](#which-databases-do-i-need) for the approximate disk space each database variant occupies.
 
 ### Q: What if my run fails on the cluster?
 
@@ -2258,6 +2349,7 @@ Additionally, please cite the underlying tools and databases used in your analys
 - Uritskiy, G. V., DiRuggiero, J. & Taylor, J. MetaWRAP—a flexible pipeline for genome-resolved metagenomic data analysis. *Microbiome* 6, 158, doi:10.1186/s40168-018-0541-1 (2018).
 - Parks, D. H. et al. CheckM: assessing the quality of microbial genomes recovered from isolates, single cells, and metagenomes. *Genome Research* 25, 1043–1055, doi:10.1101/gr.186072.114 (2015).
 - Chklovski, A., Parks, D. H., Woodcroft, B. J. & Tyson, G. W. CheckM2: a rapid, scalable and accurate tool for assessing microbial genome quality using machine learning. *Nature Methods* 20, 1203–1212, doi:10.1038/s41592-023-01940-w (2023).
+- Orakov, A. et al. GUNC: detection of chimerism and contamination in prokaryotic genomes. *Genome Biology* 22, 178, doi:10.1186/s13059-021-02393-0 (2021).
 
 ### Taxonomic Classification
 
