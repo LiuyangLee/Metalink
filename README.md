@@ -223,17 +223,13 @@ metalink pmr \
 
 ## Documentation
 
-Detailed documentation is available in [Detailed Documentation](README_DETAIL.md) ([Table of Contents](README_DETAIL.md#table-of-contents)), including:
-- [Installation & Setup](README_DETAIL.md#installation--setup): full installation options and the workflow environment list
-- [Database Setup](README_DETAIL.md#database-setup): [database versions](README_DETAIL.md#which-databases-do-i-need) and [custom paths](README_DETAIL.md#custom-paths)
-- [Input File Formats](README_DETAIL.md#input-file-formats) and [Read Type](README_DETAIL.md#read-type): sample sheet formats, read types, and input columns
-- [Analysis Modes](README_DETAIL.md#analysis-modes) and [Choosing a Mode](README_DETAIL.md#choosing-a-mode): mode hierarchy, capabilities, and selection guidance
-- [Configuration & Parameters](README_DETAIL.md#configuration--parameters): CLI parameters and the config file reference
-- [Skip-Level: Reusing Pre-Computed Results](README_DETAIL.md#skip-level-reusing-pre-computed-results): use cases and input requirements
-- [Binning and Bin Refinement](README_DETAIL.md#binning-and-bin-refinement): binning configurations, depth sources, and refinement methods
-- [Workflow Management](README_DETAIL.md#workflow-management) and [How to Tell if a Run Completed Successfully](README_DETAIL.md#how-to-tell-if-a-run-completed-successfully): execution, resuming, cleanup, and completion checks
-- [Output File Formats](README_DETAIL.md#output-file-formats): output file descriptions and [visualization outputs](README_DETAIL.md#visualization-outputs)
-- [FAQ & Troubleshooting](README_DETAIL.md#faq--troubleshooting)
+For full instructions, see [Detailed Documentation](README_DETAIL.md):
+
+- **Setup**: [Installation](README_DETAIL.md#installation--setup) and [databases](README_DETAIL.md#database-setup)
+- **Analysis**: [Modes](README_DETAIL.md#analysis-modes) and [parameters](README_DETAIL.md#configuration--parameters)
+- **Binning**: [Binning and bin refinement](README_DETAIL.md#binning-and-bin-refinement)
+- **Workflow & I/O**: [Input formats](README_DETAIL.md#input-file-formats), [output formats](README_DETAIL.md#output-file-formats), [workflow management](README_DETAIL.md#workflow-management), and [completion checks](README_DETAIL.md#how-to-tell-if-a-run-completed-successfully)
+- **Support**: [FAQ & Troubleshooting](README_DETAIL.md#faq--troubleshooting)
 
 ## Citation
 
