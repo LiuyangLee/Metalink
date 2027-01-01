@@ -6,10 +6,6 @@
 [![Original code license](https://img.shields.io/badge/original%20code-MIT-green)](LICENSE)
 [![GitHub stars](https://img.shields.io/github/stars/LiuyangLee/Metalink?style=social)](https://github.com/LiuyangLee/Metalink)
 
-> **Metalink**: Joint taxonomic and functional profiling of metagenomes and metatranscriptomes across resolution scales.
-
-📘 **This page is a quick introduction. For installation, configuration, and full usage instructions, see the [Detailed Documentation](README_DETAIL.md).**
-
 Metalink combines joint taxonomic–functional analysis with an integrated, scalable workflow for metagenomic and metatranscriptomic sequencing.
 
 **Innovative functional and taxonomic frameworks**
@@ -24,13 +20,12 @@ Metalink combines joint taxonomic–functional analysis with an integrated, scal
 2. **Joint Taxonomic–Functional Output**: Per-sequence co-annotation directly answers which species contribute to which functions, moving analysis beyond cataloging species and functions toward mechanistic inference of species–function–environment triadic associations.
 
 <p align="center">
-  <img src="Fig.1.png" alt="Metalink overview" width="70%">
+  <img src="Fig.1.png" alt="Metalink overview" width="85%">
 </p>
 
 <p align="center">
-  <em>Fig. 1 | Metalink's strategy: reads, contigs, mMAGs and vMAGs assembled/binned from metagenomes (a), jointly annotated with a unified taxonomy and function framework (b), and integrated into multi-level profiles with increasing annotation reliability (c).</em>
+  <em>Fig. 1 | Overview of the Metalink framework for multilevel taxonomic and functional profiling. a, Metalink integrates microbial and viral metagenome-assembled genomes (mMAGs and vMAGs), unbinned contigs and unmapped reads through per-sequence taxonomic and functional co-annotation. The resulting joint profiles reveal distinct species–function associations between communities with identical taxonomic and functional abundance profiles. b, Construction of the Last Common Function-based functional Hierarchy (LCFH) from KEGG Ortholog (KO) sets using a unique-parent rule, together with the accuracy and computational efficiency of per-read functional assignment. c, Twelve analysis modes supported by Metalink.</em>
 </p>
-
 
 **Reproducible, traceable, and efficient workflow**
 
